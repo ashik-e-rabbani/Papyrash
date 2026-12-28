@@ -58,7 +58,7 @@ button { cursor: pointer; }
 button.with-icon { display: inline-flex; align-items: center; gap: 6px; height: 100%; }
 button.with-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 button[aria-pressed="true"] { color: var(--accent); }
-:root:not([data-full]) .leave, :root[data-full] .enter { display: none; }
+:root:not([data-theme="night"]) .sun, :root[data-theme="night"] .moon, :root:not([data-full]) .leave, :root[data-full] .enter { display: none; }
 button.text { border: 0; background: none; color: var(--dim); padding: 0 2px; white-space: nowrap; }
 
 #files { grid-area: files; width: 220px; background: var(--chrome); overflow: auto; padding: 4px 0 16px; }

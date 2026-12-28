@@ -631,7 +631,9 @@ const isNight = () => settings.theme === 'night' || (settings.theme === 'auto' &
 function applyTheme() {
   document.documentElement.dataset.theme = isNight() ? 'night' : 'day';
   document.querySelector('meta[name="theme-color"]')!.setAttribute('content', settings.hacker ? '#000000' : isNight() ? '#131516' : '#e4e5e2');
-  $('s-theme').textContent = isNight() ? 'Day mode' : 'Night mode';
+  const other = isNight() ? 'Switch to day' : 'Switch to night';
+  $('s-theme').title = other;
+  $('s-theme').setAttribute('aria-label', other);
   redrawMinimap();
 }
 
