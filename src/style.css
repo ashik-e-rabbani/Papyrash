@@ -68,8 +68,20 @@ button.text { border: 0; background: none; color: var(--dim); padding: 0 2px; wh
   display: block; width: 100%; border: 0; background: none; text-align: left; padding: 4px 12px 4px calc(12px + var(--depth, 0) * 14px);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.row:hover { background: var(--line); }
-.row.current { background: var(--bg); font-weight: 600; }
+.item { display: flex; }
+.item .row { flex: 1; min-width: 0; padding-right: 0; }
+.more { width: 28px; flex: none; border: 0; background: none; color: var(--dim); font-size: 16px; line-height: 1; padding: 0; opacity: 0; }
+.item:is(:hover, :focus-within) .more, .item:has(.current) .more { opacity: 1; }
+.more:hover { color: var(--ink); }
+.row.dir:hover, .item:hover { background: var(--line); }
+.item:has(.current) { background: var(--bg); }
+.row.current { font-weight: 600; }
+@media (hover: none) { .more { opacity: 1; } }
+
+#menu { position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 190px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--ink); box-shadow: 0 6px 20px rgb(0 0 0 / .18); }
+#menu button { display: block; width: 100%; border: 0; border-radius: 5px; background: none; text-align: left; padding: 6px 10px; }
+#menu button:is(:hover, :focus) { background: var(--select); outline: none; }
+#menu .danger { color: var(--c-bad); }
 .row.dir::before { content: "▸"; display: inline-block; width: 14px; color: var(--dim); }
 .row.dir[aria-expanded="true"]::before { content: "▾"; }
 .empty { padding: 4px 12px; color: var(--dim); }

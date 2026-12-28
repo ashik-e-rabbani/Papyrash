@@ -3,9 +3,9 @@ import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { dbAll, dbDel, dbGet, dbSet } from './db';
 import { createState, describe, languageEffect, viewEffects, type ViewSettings } from './editor';
 import {
-  askWrite, canWrite, createUnique, type Eol, exists, isError, listDir, readFile, UnsupportedFile, writeFile,
+  askWrite, canWrite, copyFile, createUnique, type Eol, exists, isError, listDir, readFile, UnsupportedFile, writeFile,
 } from './files';
-import { $, ask, askName, dialogOpen, el, field, sheet, toast } from './ui';
+import { $, ask, askName, dialogOpen, el, field, openMenu, sheet, toast } from './ui';
 
 const AUTOSAVE_MS = 700;
 const DRAFT_MS = 250;
@@ -185,6 +185,10 @@ async function closeTab(tab: Tab) {
       if (answer !== 'discard') return view.focus();
     }
   }
+  await dropTab(tab);
+}
+
+async function dropTab(tab: Tab) {
   const at = tabs.indexOf(tab);
   if (at < 0) return;
   clearTimeout(tab.saveTimer);
@@ -359,12 +363,18 @@ function replaceText(tab: Tab, disk: Awaited<ReturnType<typeof readFile>>) {
   void keepDraft(tab);
 }
 
+function validName(name: string): boolean {
+  if (!/[\\/:*?"<>|]/.test(name) && !name.startsWith('.')) return true;
+  toast('That name has characters a file name cannot use.');
+  return false;
+}
+
 async function rename(tab: Tab) {
   if (tab.handle && !tab.dir) return saveAs(tab);
   const name = await askName(tab.handle ? 'Rename file' : 'Name this note', tab.name);
   view.focus();
   if (!name || (name === tab.name && tab.handle)) return;
-  if (/[\\/:*?"<>|]/.test(name) || name.startsWith('.')) return toast('That name has characters a file name cannot use.');
+  if (!validName(name)) return;
   if (tab.handle) await save(tab);
   if (tab.handle && (isDirty(tab) || tab.problem)) return toast('Save the file first, then rename it.');
   try {
@@ -417,6 +427,82 @@ async function saveAs(tab: Tab) {
   } catch (e) {
     if (!isError(e, 'AbortError')) toast('The file could not be saved there.');
   }
+}
+
+// ---------- File menu ----------
+
+async function tabFor(file: FileSystemFileHandle): Promise<Tab | undefined> {
+  for (const tab of tabs) if (tab.handle && (await tab.handle.isSameEntry(file))) return tab;
+  return undefined;
+}
+
+function fileMenu(anchor: HTMLElement, file: FileSystemFileHandle, dir: FileSystemDirectoryHandle) {
+  const openInHackerMode = async () => {
+    await openHandle(file, dir);
+    if ((await tabFor(file)) === active) setHacker(true);
+  };
+  openMenu(anchor, [
+    { label: 'Save as…', run: () => void saveCopy(file, dir) },
+    { label: 'Rename…', run: () => void renameFile(file, dir) },
+    { label: 'Open in hacker mode', run: () => void openInHackerMode() },
+    { label: 'Delete…', danger: true, run: () => void deleteFile(file, dir) },
+  ]);
+}
+
+/** Saves a copy next to the original, usually as another file type, and opens it. */
+async function saveCopy(file: FileSystemFileHandle, dir: FileSystemDirectoryHandle) {
+  const name = await askName('Save as', file.name, true);
+  if (!name || !validName(name)) return;
+  if (name === file.name) return toast('Choose another name or file type for the copy.');
+  const tab = await tabFor(file);
+  if (tab) await save(tab);
+  if (tab && isDirty(tab)) return toast('Save the file first, then make a copy.');
+  try {
+    const copy = await inOrder(async () => {
+      if (await exists(dir, name)) throw new UnsupportedFile(`${name} already exists in that folder.`);
+      return copyFile(file, dir, name);
+    });
+    await openHandle(copy, dir);
+  } catch (e) {
+    toast(e instanceof UnsupportedFile ? e.message : `${name} could not be saved.`);
+  }
+  void renderTree();
+}
+
+async function renameFile(file: FileSystemFileHandle, dir: FileSystemDirectoryHandle) {
+  const tab = await tabFor(file);
+  if (tab) {
+    tab.dir = dir;
+    return rename(tab);
+  }
+  const name = await askName('Rename file', file.name);
+  if (!name || name === file.name || !validName(name)) return;
+  try {
+    await inOrder(async () => {
+      if (name.toLowerCase() === file.name.toLowerCase()) throw new UnsupportedFile('Changing only capital letters is not supported yet.');
+      if (await exists(dir, name)) throw new UnsupportedFile(`${name} already exists in that folder.`);
+      await copyFile(file, dir, name);
+      await dir.removeEntry(file.name);
+    });
+  } catch (e) {
+    toast(e instanceof UnsupportedFile ? e.message : `The file could not be renamed to ${name}.`);
+  }
+  void renderTree();
+}
+
+async function deleteFile(file: FileSystemFileHandle, dir: FileSystemDirectoryHandle) {
+  const answer = await ask(`Delete ${file.name}?`, 'It is removed from your computer for good. It does not go to the Trash or Recycle Bin.', [
+    ['', 'Cancel'], ['delete', 'Delete file'],
+  ]);
+  if (answer !== 'delete') return;
+  const tab = await tabFor(file);
+  try {
+    await inOrder(() => dir.removeEntry(file.name));
+  } catch {
+    return toast(`${file.name} could not be deleted.`);
+  }
+  if (tab) await dropTab(tab);
+  void renderTree();
 }
 
 // ---------- Save folder ----------
@@ -594,10 +680,10 @@ async function renderTree() {
       const key = `${path}/${entry.name}`;
       const row = el('button', { className: 'row', textContent: entry.name, title: entry.name });
       row.style.setProperty('--depth', String(depth));
-      rows.push(row);
       if (entry.kind === 'directory') {
         const isOpen = expanded.has(key);
         row.classList.add('dir');
+        rows.push(row);
         row.setAttribute('aria-expanded', String(isOpen));
         row.addEventListener('click', () => {
           if (!expanded.delete(key)) expanded.add(key);
@@ -609,6 +695,16 @@ async function renderTree() {
         row.classList.add('file');
         rowFiles.set(row, file);
         row.addEventListener('click', () => void openHandle(file, dir));
+        const more = el('button', { className: 'more', textContent: '⋮', title: 'More' });
+        more.setAttribute('aria-label', `More actions for ${file.name}`);
+        more.setAttribute('aria-haspopup', 'menu');
+        more.addEventListener('click', () => fileMenu(more, file, dir));
+        const item = el('div', { className: 'item' }, row, more);
+        item.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          fileMenu(more, file, dir);
+        });
+        rows.push(item);
       }
     }
   };
@@ -620,7 +716,7 @@ async function renderTree() {
   if (run !== treeRun) return;
   if (!rows.length) rows.push(el('div', { className: 'empty', textContent: rootReady ? 'No files yet' : 'Waiting for access' }));
   $('tree').replaceChildren(...rows);
-  if (active) rows.forEach(markRow);
+  if (active) $('tree').querySelectorAll<HTMLElement>('.row.file').forEach(markRow);
 }
 
 // ---------- Look and settings ----------
@@ -761,7 +857,7 @@ async function openSettings() {
 // ---------- Input ----------
 
 function onKey(e: KeyboardEvent) {
-  if (dialogOpen()) return;
+  if (dialogOpen() || $('menu').matches(':popover-open')) return;
   const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
   const plain = mod && !e.altKey && !e.shiftKey;
   const shift = mod && !e.altKey && e.shiftKey;

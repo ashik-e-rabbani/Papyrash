@@ -41,13 +41,21 @@ export function ask(title: string, text: string, buttons: [string, string][]): P
   return show([el('h2', { textContent: title }), el('p', { textContent: text }), actions]);
 }
 
-export async function askName(title: string, current: string): Promise<string> {
+export const FILE_TYPES: [string, string][] = [
+  ['txt', 'Plain text'], ['md', 'Markdown'], ['html', 'HTML'], ['css', 'CSS'], ['json', 'JSON'], ['js', 'JavaScript'],
+  ['ts', 'TypeScript'], ['py', 'Python'], ['xml', 'XML'], ['yaml', 'YAML'], ['csv', 'CSV'],
+];
+
+const extensionOf = (name: string) => (name.lastIndexOf('.') > 0 ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '');
+
+/** With `types`, also offers a list of file types that sets the ending of the name. */
+export async function askName(title: string, current: string, types = false): Promise<string> {
   const input = el('input', { type: 'text', className: 'wide', value: current });
   input.setAttribute('aria-label', 'File name');
   const cancel = el('button', { type: 'button', textContent: 'Cancel' });
   cancel.addEventListener('click', () => dialog().close(''));
   const form = el('form', { method: 'dialog' },
-    el('h2', { textContent: title }), input,
+    el('h2', { textContent: title }), input, ...(types ? [typeField(input)] : []),
     el('div', { className: 'actions' }, cancel, el('button', { className: 'primary', textContent: 'Save' })));
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -58,6 +66,50 @@ export async function askName(title: string, current: string): Promise<string> {
   const dot = current.lastIndexOf('.');
   input.setSelectionRange(0, dot > 0 ? dot : current.length);
   return answer;
+}
+
+function typeField(input: HTMLInputElement): HTMLElement {
+  const list = el('select');
+  const ext = extensionOf(input.value);
+  if (!FILE_TYPES.some(([e]) => e === ext)) list.append(new Option(ext ? `Same type (.${ext})` : 'No type', ext));
+  FILE_TYPES.forEach(([e, label]) => list.append(new Option(`${label} (.${e})`, e, false, e === ext)));
+  list.addEventListener('change', () => {
+    const dot = input.value.lastIndexOf('.');
+    const base = dot > 0 ? input.value.slice(0, dot) : input.value;
+    input.value = list.value ? `${base}.${list.value}` : base;
+  });
+  input.addEventListener('input', () => {
+    if ([...list.options].some((o) => o.value === extensionOf(input.value))) list.value = extensionOf(input.value);
+  });
+  return field('File type', 'The text is copied as it is.', list);
+}
+
+/** A small menu next to a button. Closes on Escape, on a click elsewhere, or after a choice. */
+export function openMenu(anchor: HTMLElement, items: { label: string; danger?: boolean; run: () => void }[]) {
+  const menu = $('menu');
+  const buttons = items.map(({ label, danger, run }) => {
+    const b = el('button', { textContent: label, className: danger ? 'danger' : '' });
+    b.setAttribute('role', 'menuitem');
+    b.addEventListener('click', () => {
+      menu.hidePopover();
+      run();
+    });
+    return b;
+  });
+  menu.replaceChildren(...buttons);
+  menu.onkeydown = (e) => {
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: buttons.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    buttons[(to + buttons.length) % buttons.length].focus();
+  };
+  if (menu.matches(':popover-open')) menu.hidePopover();
+  menu.showPopover();
+  const at = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(at.left, innerWidth - menu.offsetWidth - 4))}px`;
+  menu.style.top = `${at.bottom + menu.offsetHeight + 4 > innerHeight ? Math.max(4, at.top - menu.offsetHeight) : at.bottom}px`;
+  buttons[0].focus();
 }
 
 export function sheet(title: string, ...content: Node[]): Promise<string> {

@@ -92,6 +92,21 @@ export async function createUnique(dir: FileSystemDirectoryHandle, name: string)
   return dir.getFileHandle(candidate, { create: true });
 }
 
+/** Copies the bytes as they are. The new name must be free. */
+export async function copyFile(from: FileSystemFileHandle, dir: FileSystemDirectoryHandle, name: string): Promise<FileSystemFileHandle> {
+  const source = await from.getFile();
+  const copy = await dir.getFileHandle(name, { create: true });
+  const out = await copy.createWritable();
+  try {
+    await out.write(source);
+    await out.close();
+  } catch (e) {
+    await out.abort().catch(() => {});
+    throw e;
+  }
+  return copy;
+}
+
 export async function listDir(dir: FileSystemDirectoryHandle): Promise<FileSystemHandle[]> {
   const out: FileSystemHandle[] = [];
   for await (const entry of dir.values()) if (!entry.name.startsWith('.')) out.push(entry);
