@@ -1,7 +1,7 @@
 import type { EditorState, Text } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { dbAll, dbDel, dbGet, dbSet } from './db';
-import { createState, describe, languageEffect, viewEffects, type ViewSettings } from './editor';
+import { createState, describe, languageEffect, type Reading, viewEffects, type ViewSettings } from './editor';
 import {
   askWrite, canWrite, copyFile, createUnique, type Eol, exists, isError, listDir, readFile, UnsupportedFile, writeFile,
 } from './files';
@@ -39,6 +39,7 @@ interface Tab {
   mtime: number;
   eol: Eol;
   bom: boolean;
+  reading: boolean;
   problem: Problem;
   error: string;
   saveTimer: number;
@@ -55,6 +56,7 @@ interface StoredTab {
   mtime: number;
   eol: Eol;
   bom: boolean;
+  reading?: boolean;
   cursor: number;
 }
 
@@ -73,8 +75,11 @@ const expanded = new Set<string>();
 // ---------- Helpers ----------
 
 const bare: ViewSettings = { wrap: true, lineNumbers: false, minimap: false };
-/** Hacker mode in full screen shows only the text, whatever the settings say. */
-const look = (): ViewSettings => (settings.hacker && full ? bare : settings);
+/** Read mode, and hacker mode in full screen, show only the text whatever the settings say. */
+const look = (): ViewSettings => (active?.reading || (settings.hacker && full) ? bare : settings);
+
+const isProse = (name: string) => [null, 'Markdown'].includes(describe(name)?.name ?? null);
+const readingLook = (): Reading => (active?.reading ? (isProse(active.name) ? 'page' : 'code') : false);
 
 const stateOf = (tab: Tab) => (tab === active && view ? view.state : tab.state);
 const textOf = (tab: Tab) => stateOf(tab).doc.toString();
@@ -92,8 +97,8 @@ function inOrder<T>(work: () => Promise<T>): Promise<T> {
 }
 
 function toStored(tab: Tab): StoredTab {
-  const { id, name, handle, dir, mtime, eol, bom } = tab;
-  return { id, name, handle, dir, mtime, eol, bom, text: textOf(tab), dirty: isDirty(tab), cursor: stateOf(tab).selection.main.head };
+  const { id, name, handle, dir, mtime, eol, bom, reading } = tab;
+  return { id, name, handle, dir, mtime, eol, bom, reading, text: textOf(tab), dirty: isDirty(tab), cursor: stateOf(tab).selection.main.head };
 }
 
 const keepDraft = (tab: Tab) => {
@@ -119,6 +124,7 @@ function makeTab(from: Partial<StoredTab> & { name: string }): Tab {
     mtime: from.mtime ?? 0,
     eol,
     bom: from.bom ?? false,
+    reading: from.reading ?? false,
     problem: null,
     error: '',
     saveTimer: 0,
@@ -164,7 +170,7 @@ function activate(tab: Tab) {
   }
   active = tab;
   view.setState(tab.state);
-  view.dispatch({ effects: [...viewEffects(look()), ...(tab.scroll ? [tab.scroll] : [])] });
+  view.dispatch({ effects: [...viewEffects(look(), readingLook()), ...(tab.scroll ? [tab.scroll] : [])] });
   view.focus();
   renderAll();
   void keepSession();
@@ -357,7 +363,7 @@ function replaceText(tab: Tab, disk: Awaited<ReturnType<typeof readFile>>) {
   tab.saved = tab.state.doc;
   if (tab === active) {
     view.setState(tab.state);
-    view.dispatch({ effects: [...viewEffects(look()), ...(tab.scroll ? [tab.scroll] : [])] });
+    view.dispatch({ effects: [...viewEffects(look(), readingLook()), ...(tab.scroll ? [tab.scroll] : [])] });
   }
   void applyLanguage(tab);
   void keepDraft(tab);
@@ -437,14 +443,19 @@ async function tabFor(file: FileSystemFileHandle): Promise<Tab | undefined> {
 }
 
 function fileMenu(anchor: HTMLElement, file: FileSystemFileHandle, dir: FileSystemDirectoryHandle) {
-  const openInHackerMode = async () => {
+  const openAs = async (change: (tab: Tab) => void) => {
     await openHandle(file, dir);
-    if ((await tabFor(file)) === active) setHacker(true);
+    const tab = await tabFor(file);
+    if (tab && tab === active) change(tab);
   };
   openMenu(anchor, [
     { label: 'Save as…', run: () => void saveCopy(file, dir) },
     { label: 'Rename…', run: () => void renameFile(file, dir) },
-    { label: 'Open in hacker mode', run: () => void openInHackerMode() },
+    { label: 'Open in hacker mode', run: () => void openAs((tab) => {
+      if (tab.reading) setReading(tab, false);
+      setHacker(true);
+    }) },
+    { label: 'Open in read mode', run: () => void openAs((tab) => setReading(tab, true)) },
     { label: 'Delete…', danger: true, run: () => void deleteFile(file, dir) },
   ]);
 }
@@ -558,6 +569,7 @@ function renderAll() {
   renderSave();
   renderPosition();
   renderWords();
+  $('s-edit').hidden = !active.reading;
   $('s-lang').textContent = describe(active.name)?.name ?? 'Plain text';
   document.title = `${active.name} | Papyrash`;
   for (const row of document.querySelectorAll<HTMLElement>('.row.file')) markRow(row);
@@ -736,8 +748,8 @@ function applyTheme() {
 /** The minimap copies the text colours once, so it is rebuilt when they change. */
 function redrawMinimap() {
   if (!view || !look().minimap) return;
-  view.dispatch({ effects: viewEffects({ ...look(), minimap: false }) });
-  view.dispatch({ effects: viewEffects(look()) });
+  view.dispatch({ effects: viewEffects({ ...look(), minimap: false }, readingLook()) });
+  view.dispatch({ effects: viewEffects(look(), readingLook()) });
 }
 
 function setTheme(theme: Settings['theme']) {
@@ -763,7 +775,7 @@ function setSize(wanted: number) {
   void keepSettings();
 }
 
-/** Redraws the editor after hacker mode or full screen changes, keeping the cursor in view. */
+/** Redraws the editor after hacker mode, full screen or read mode changes, keeping the cursor in view. */
 function applyLook() {
   const on = settings.hacker;
   document.documentElement.toggleAttribute('data-hacker', on);
@@ -772,7 +784,8 @@ function applyLook() {
   $('s-hacker').title = on ? 'Leave hacker mode' : 'Green text on black';
   $('s-full').title = full ? 'Leave full screen' : 'Full screen';
   $('s-full').setAttribute('aria-label', $('s-full').title);
-  view.dispatch({ effects: viewEffects(look()) });
+  $('s-edit').hidden = !active.reading;
+  view.dispatch({ effects: viewEffects(look(), readingLook()) });
   applyTheme();
   setSize(currentSize());
   view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest', yMargin: 40 }) });
@@ -799,6 +812,12 @@ function setFull(on: boolean) {
   } else if (document.fullscreenElement) void document.exitFullscreen();
 }
 
+function setReading(tab: Tab, on: boolean) {
+  tab.reading = on;
+  if (tab === active) applyLook();
+  void keepDraft(tab);
+}
+
 async function openSettings() {
   const folder = el('button', { type: 'button', textContent: 'Change…' });
   const folderField = () => field('Save folder', `${root?.name ?? 'None'}. New notes go here. Existing files stay where they are.`, folder);
@@ -820,7 +839,7 @@ async function openSettings() {
     const box = el('input', { type: 'checkbox', checked: settings[key] });
     box.addEventListener('change', () => {
       settings[key] = box.checked;
-      view.dispatch({ effects: viewEffects(look()) });
+      view.dispatch({ effects: viewEffects(look(), readingLook()) });
       void keepSettings();
     });
     return box;
@@ -959,6 +978,7 @@ async function start() {
   $('s-zoom').addEventListener('click', resetSize);
   $('s-hacker').addEventListener('click', () => setHacker(!settings.hacker));
   $('s-full').addEventListener('click', () => setFull(!full));
+  $('s-edit').addEventListener('click', () => setReading(active, false));
   // The browser itself handles Escape in full screen, so follow it out.
   document.addEventListener('fullscreenchange', () => {
     if (!document.fullscreenElement) setFull(false);

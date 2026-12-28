@@ -22,10 +22,14 @@ export interface ViewSettings {
   minimap: boolean;
 }
 
+/** 'page' is read only text set like a book page. 'code' is read only but keeps the monospace font. */
+export type Reading = false | 'page' | 'code';
+
 const language = new Compartment();
 const wrap = new Compartment();
 const gutter = new Compartment();
 const minimap = new Compartment();
+const reading = new Compartment();
 
 const highlight = HighlightStyle.define([
   { tag: [t.comment, t.meta], color: 'var(--c-comment)' },
@@ -60,6 +64,17 @@ const minimapExt = (on: boolean): Extension =>
     ? showMinimap.of({ create: () => ({ dom: document.createElement('div') }), displayText: 'blocks', showOverlay: 'always' })
     : [];
 
+const readingExt = (mode: Reading): Extension =>
+  mode
+    ? [
+        EditorState.readOnly.of(true),
+        EditorState.changeFilter.of(() => false),
+        EditorView.editable.of(false),
+        EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': 'true' }), // Keeps scrolling and Find on the keyboard.
+        EditorView.editorAttributes.of({ class: `reading reading-${mode}` }),
+      ]
+    : [];
+
 export function createState(
   doc: string, eol: Eol, view: ViewSettings, onUpdate: Parameters<typeof EditorView.updateListener.of>[0], cursor = 0,
 ): EditorState {
@@ -90,6 +105,7 @@ export function createState(
       wrap.of(wrapExt(view.wrap)),
       gutter.of(gutterExt(view.lineNumbers)),
       minimap.of(minimapExt(view.minimap)),
+      reading.of([]),
       EditorView.updateListener.of(onUpdate),
     ],
   });
@@ -97,7 +113,8 @@ export function createState(
   return at ? state.update({ selection: { anchor: at } }).state : state;
 }
 
-export const viewEffects = (v: ViewSettings) => [
+export const viewEffects = (v: ViewSettings, read: Reading) => [
+  reading.reconfigure(readingExt(read)),
   wrap.reconfigure(wrapExt(v.wrap)),
   gutter.reconfigure(gutterExt(v.lineNumbers)),
   minimap.reconfigure(minimapExt(v.minimap)),

@@ -132,6 +132,14 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 :root[data-hacker][data-full] .cm-editor .cm-line { padding: 0 24px; }
 @media (prefers-reduced-motion: reduce) { #status { transition: none !important; } }
 
+/* Read mode */
+.cm-editor.reading .cm-content { max-width: calc(68ch + 48px); margin: 0 auto; padding: 48px 0 0; outline: none; }
+.cm-editor.reading .cm-line { padding: 0 24px; }
+.cm-editor.reading .cm-activeLine { background: none; }
+.cm-editor.reading .cm-cursorLayer { display: none; }
+.cm-editor.reading-page .cm-scroller { line-height: 1.7; }
+:root:not([data-hacker]) .cm-editor.reading-page .cm-scroller { font-family: Charter, "Iowan Old Style", Georgia, serif; font-size: 1.2em; }
+
 #welcome { height: 100%; display: grid; place-items: center; padding: 24px; }
 #welcome > div { max-width: 400px; }
 #welcome h1 { font: 600 30px/1.2 var(--mono); margin: 18px 0 8px; letter-spacing: -.02em; }
