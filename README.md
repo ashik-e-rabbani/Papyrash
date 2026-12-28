@@ -13,6 +13,14 @@ This opens http://localhost:4747. If your default browser is not Chromium based,
 1. Choose the folder where your writing should be saved.
 2. Install the app with the install icon at the right of the address bar. After that it opens like any other app, even when `npm start` is not running.
 
+## Hacker mode, full screen and read mode
+
+- **Hacker mode** is green text on black with a block cursor. Turn it on at the bottom of the window or with `Cmd+Shift+Enter` (`Ctrl+Shift+Enter` on Windows and Linux).
+- **Full screen** is the button next to it, or `Cmd+Shift+F`. In hacker mode it hides everything except your text. Move the pointer to the bottom edge to see the word count. Press `Esc` to leave.
+- **Read mode** shows a file as a clean page that cannot be edited. Open it from the ⋮ menu beside a file.
+
+The ⋮ menu beside each file also has save as another type, rename and delete.
+
 ## How saving works
 
 - A new note becomes a file in your folder shortly after you start typing.
