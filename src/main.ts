@@ -1,0 +1,856 @@
+import type { EditorState, Text } from '@codemirror/state';
+import { EditorView, type ViewUpdate } from '@codemirror/view';
+import { dbAll, dbDel, dbGet, dbSet } from './db';
+import { createState, describe, languageEffect, viewEffects, type ViewSettings } from './editor';
+import {
+  askWrite, canWrite, createUnique, type Eol, exists, isError, listDir, readFile, UnsupportedFile, writeFile,
+} from './files';
+import { $, ask, askName, dialogOpen, el, field, sheet, toast } from './ui';
+
+const AUTOSAVE_MS = 700;
+const DRAFT_MS = 250;
+const mac = /Mac/.test(navigator.platform);
+
+interface Settings extends ViewSettings {
+  theme: 'auto' | 'day' | 'night';
+  size: number;
+  ext: string;
+  files: boolean;
+}
+
+/** missing: gone from disk. conflict: changed on disk and here. permission: the browser needs a click first. */
+type Problem = 'missing' | 'conflict' | 'permission' | 'failed' | null;
+
+interface Tab {
+  id: string;
+  name: string;
+  handle: FileSystemFileHandle | null;
+  /** Folder that holds the file, when known. Needed for renaming. */
+  dir: FileSystemDirectoryHandle | null;
+  state: EditorState;
+  scroll: ReturnType<EditorView['scrollSnapshot']> | null;
+  /** What is on disk as far as we know, or null when nothing has been written. */
+  saved: Text | null;
+  mtime: number;
+  eol: Eol;
+  bom: boolean;
+  problem: Problem;
+  error: string;
+  saveTimer: number;
+  draftTimer: number;
+}
+
+interface StoredTab {
+  id: string;
+  name: string;
+  handle: FileSystemFileHandle | null;
+  dir: FileSystemDirectoryHandle | null;
+  text: string;
+  dirty: boolean;
+  mtime: number;
+  eol: Eol;
+  bom: boolean;
+  cursor: number;
+}
+
+const settings: Settings = {
+  theme: 'auto', size: 15, ext: 'txt', files: true, wrap: true, lineNumbers: true, minimap: true,
+};
+let root: FileSystemDirectoryHandle | null = null;
+let rootReady = false;
+let tabs: Tab[] = [];
+let active: Tab;
+let view: EditorView;
+const closed: StoredTab[] = [];
+const expanded = new Set<string>();
+
+// ---------- Helpers ----------
+
+const stateOf = (tab: Tab) => (tab === active && view ? view.state : tab.state);
+const textOf = (tab: Tab) => stateOf(tab).doc.toString();
+const isDirty = (tab: Tab) => {
+  const doc = stateOf(tab).doc;
+  return tab.saved ? !tab.saved.eq(doc) : doc.length > 0;
+};
+
+// Disk work runs one piece at a time, so two saves can never race for the same file or name.
+let queue: Promise<unknown> = Promise.resolve();
+function inOrder<T>(work: () => Promise<T>): Promise<T> {
+  const next = queue.then(work, work);
+  queue = next.catch(() => {});
+  return next;
+}
+
+function toStored(tab: Tab): StoredTab {
+  const { id, name, handle, dir, mtime, eol, bom } = tab;
+  return { id, name, handle, dir, mtime, eol, bom, text: textOf(tab), dirty: isDirty(tab), cursor: stateOf(tab).selection.main.head };
+}
+
+const keepDraft = (tab: Tab) => {
+  clearTimeout(tab.draftTimer);
+  tab.draftTimer = 0;
+  return dbSet('tabs', tab.id, toStored(tab)).catch(() => toast('Your browser refused to store a backup copy. Check free disk space.'));
+};
+const keepSession = () => dbSet('kv', 'session', { order: tabs.map((t) => t.id), active: active?.id });
+const keepSettings = () => dbSet('kv', 'settings', { ...settings });
+
+// ---------- Tabs ----------
+
+function makeTab(from: Partial<StoredTab> & { name: string }): Tab {
+  const eol = from.eol ?? 'lf';
+  const tab: Tab = {
+    id: from.id ?? crypto.randomUUID(),
+    name: from.name,
+    handle: from.handle ?? null,
+    dir: from.dir ?? null,
+    state: createState(from.text ?? '', eol, settings, onUpdate, from.cursor),
+    scroll: null,
+    saved: null,
+    mtime: from.mtime ?? 0,
+    eol,
+    bom: from.bom ?? false,
+    problem: null,
+    error: '',
+    saveTimer: 0,
+    draftTimer: 0,
+  };
+  if (tab.handle && !from.dirty) tab.saved = tab.state.doc;
+  void applyLanguage(tab);
+  return tab;
+}
+
+async function applyLanguage(tab: Tab) {
+  const name = tab.name;
+  try {
+    const effect = await languageEffect(name);
+    if (tab.name !== name) return;
+    if (tab === active && view) {
+      view.dispatch({ effects: effect });
+      redrawMinimap();
+    } else tab.state = tab.state.update({ effects: effect }).state;
+  } catch {
+    toast(`Highlighting for ${name} could not be loaded.`);
+  }
+}
+
+function untitledName(): string {
+  const taken = new Set(tabs.map((t) => t.name));
+  let name = `Untitled.${settings.ext}`;
+  for (let n = 2; taken.has(name); n++) name = `Untitled ${n}.${settings.ext}`;
+  return name;
+}
+
+function newTab() {
+  const tab = makeTab({ name: untitledName() });
+  tabs.push(tab);
+  activate(tab);
+  void keepDraft(tab);
+}
+
+function activate(tab: Tab) {
+  if (active && active !== tab && tabs.includes(active)) {
+    active.state = view.state;
+    active.scroll = view.scrollSnapshot();
+  }
+  active = tab;
+  view.setState(tab.state);
+  view.dispatch({ effects: [...viewEffects(settings), ...(tab.scroll ? [tab.scroll] : [])] });
+  view.focus();
+  renderAll();
+  void keepSession();
+}
+
+function step(by: number) {
+  activate(tabs[(tabs.indexOf(active) + by + tabs.length) % tabs.length]);
+}
+
+async function closeTab(tab: Tab) {
+  if (isDirty(tab)) {
+    await save(tab);
+    if (isDirty(tab)) {
+      if (tab !== active) activate(tab);
+      const answer = await ask(`Close ${tab.name}?`, 'The latest changes are not in a file yet. If you close it now, they are discarded.', [
+        ['discard', 'Discard changes'], ['', 'Keep open'],
+      ]);
+      if (answer !== 'discard') return view.focus();
+    }
+  }
+  const at = tabs.indexOf(tab);
+  if (at < 0) return;
+  clearTimeout(tab.saveTimer);
+  clearTimeout(tab.draftTimer);
+  const stored = toStored(tab);
+  if (stored.handle || stored.text) closed.push(stored);
+  tabs.splice(at, 1);
+  await dbDel('tabs', tab.id);
+  if (!tabs.length) newTab();
+  else if (tab === active) activate(tabs[Math.min(at, tabs.length - 1)]);
+  else renderAll();
+  void keepSession();
+}
+
+async function reopenClosed() {
+  const last = closed.pop();
+  if (!last) return;
+  const tab = makeTab(last);
+  tabs.push(tab);
+  activate(tab);
+  void keepDraft(tab);
+  await syncFromDisk(tab);
+  scheduleSave(tab);
+}
+
+async function openHandle(handle: FileSystemFileHandle, dir: FileSystemDirectoryHandle | null = null) {
+  for (const tab of tabs) {
+    if (tab.handle && (await tab.handle.isSameEntry(handle))) {
+      activate(tab);
+      return syncFromDisk(tab);
+    }
+  }
+  try {
+    const file = await readFile(handle);
+    const tab = makeTab({ name: handle.name, handle, dir, ...file });
+    const blank = active && !active.handle && !textOf(active) ? active : null;
+    if (blank) {
+      tabs[tabs.indexOf(blank)] = tab;
+      void dbDel('tabs', blank.id);
+    } else tabs.push(tab);
+    activate(tab);
+    void keepDraft(tab);
+  } catch (e) {
+    toast(e instanceof UnsupportedFile ? e.message : `${handle.name} could not be opened.`);
+  }
+}
+
+async function openPicker() {
+  try {
+    const handles = await showOpenFilePicker({ multiple: true, ...(root ? { startIn: root } : {}) });
+    for (const h of handles) await openHandle(h, await parentOf(h));
+  } catch (e) {
+    if (!isError(e, 'AbortError')) toast('The file could not be opened.');
+  }
+}
+
+/** Finds which folder inside the save folder holds this file, if any. */
+async function parentOf(handle: FileSystemFileHandle): Promise<FileSystemDirectoryHandle | null> {
+  if (!root || !rootReady) return null;
+  const path = await root.resolve(handle);
+  if (!path) return null;
+  let dir = root;
+  for (const part of path.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+  return dir;
+}
+
+// ---------- Saving ----------
+
+function onUpdate(u: ViewUpdate) {
+  if (u.docChanged) {
+    const tab = active;
+    clearTimeout(tab.draftTimer);
+    tab.draftTimer = window.setTimeout(() => void keepDraft(tab), DRAFT_MS);
+    scheduleSave(tab);
+    renderTab(tab);
+    renderSave();
+    scheduleWords();
+  }
+  if (u.selectionSet || u.docChanged) renderPosition();
+}
+
+function scheduleSave(tab: Tab) {
+  clearTimeout(tab.saveTimer);
+  tab.saveTimer = window.setTimeout(() => void save(tab), AUTOSAVE_MS);
+}
+
+function save(tab: Tab): Promise<void> {
+  clearTimeout(tab.saveTimer);
+  return inOrder(() => writeTab(tab)).then(() => {
+    if (tabs.includes(tab)) void keepDraft(tab);
+    renderTab(tab);
+    if (tab === active) {
+      renderSave();
+      renderBanner();
+    }
+  });
+}
+
+async function writeTab(tab: Tab) {
+  if (!isDirty(tab) || tab.problem === 'conflict' || tab.problem === 'missing') return;
+  try {
+    if (!tab.handle) {
+      if (!root || !rootReady) return;
+      if (!(await canWrite(root))) return void (rootReady = false);
+      tab.handle = await createUnique(root, tab.name);
+      tab.dir = root;
+      tab.name = tab.handle.name;
+      void renderTree();
+    } else {
+      if (!(await canWrite(tab.handle))) return void (tab.problem = 'permission');
+      const modified = (await tab.handle.getFile()).lastModified;
+      if (modified !== tab.mtime) {
+        const disk = await readFile(tab.handle);
+        if (disk.text !== tab.saved?.toString() && disk.text !== textOf(tab)) return void (tab.problem = 'conflict');
+      }
+    }
+    const doc = stateOf(tab).doc;
+    tab.mtime = await writeFile(tab.handle, doc.toString(), tab.eol, tab.bom);
+    tab.saved = doc;
+    tab.problem = null;
+    if (isDirty(tab)) scheduleSave(tab);
+  } catch (e) {
+    if (isError(e, 'NotFoundError')) tab.problem = 'missing';
+    else if (isError(e, 'NotAllowedError')) tab.problem = 'permission';
+    else {
+      tab.problem = 'failed';
+      tab.error = e instanceof Error ? e.message : String(e);
+    }
+  }
+}
+
+/** Picks up changes made by other apps. Unsaved typing is never replaced without asking. */
+async function syncFromDisk(tab: Tab) {
+  if (!tab.handle) return;
+  await inOrder(async () => {
+    try {
+      if ((await tab.handle!.queryPermission({ mode: 'read' })) !== 'granted') return;
+      const file = await tab.handle!.getFile();
+      if (tab.problem === 'missing') tab.problem = null;
+      if (file.lastModified === tab.mtime && tab.saved) return;
+      const disk = await readFile(tab.handle!);
+      if (disk.text === textOf(tab)) {
+        tab.saved = stateOf(tab).doc;
+        tab.mtime = disk.mtime;
+        if (tab.problem === 'conflict') tab.problem = null;
+      } else if (!isDirty(tab)) replaceText(tab, disk);
+      else if (file.lastModified !== tab.mtime) tab.problem = 'conflict';
+    } catch (e) {
+      if (isError(e, 'NotFoundError')) tab.problem = 'missing';
+      else if (e instanceof UnsupportedFile) {
+        tab.problem = 'failed';
+        tab.error = e.message;
+      }
+    }
+  });
+  if (tab === active) renderAll();
+  else renderTab(tab);
+}
+
+function replaceText(tab: Tab, disk: Awaited<ReturnType<typeof readFile>>) {
+  Object.assign(tab, { mtime: disk.mtime, eol: disk.eol, bom: disk.bom, problem: null });
+  const at = Math.min(stateOf(tab).selection.main.head, disk.text.length);
+  if (tab === active) tab.scroll = view.scrollSnapshot();
+  // A fresh state, because line ending handling is fixed when a state is created.
+  tab.state = createState(disk.text, disk.eol, settings, onUpdate, at);
+  tab.saved = tab.state.doc;
+  if (tab === active) {
+    view.setState(tab.state);
+    if (tab.scroll) view.dispatch({ effects: tab.scroll });
+  }
+  void applyLanguage(tab);
+  void keepDraft(tab);
+}
+
+async function rename(tab: Tab) {
+  if (tab.handle && !tab.dir) return saveAs(tab);
+  const name = await askName(tab.handle ? 'Rename file' : 'Name this note', tab.name);
+  view.focus();
+  if (!name || (name === tab.name && tab.handle)) return;
+  if (/[\\/:*?"<>|]/.test(name) || name.startsWith('.')) return toast('That name has characters a file name cannot use.');
+  if (tab.handle) await save(tab);
+  if (tab.handle && (isDirty(tab) || tab.problem)) return toast('Save the file first, then rename it.');
+  try {
+    await inOrder(async () => {
+      const dir = tab.dir ?? root;
+      if (!dir || !(await canWrite(dir))) {
+        tab.name = name; // It is used once the folder is available.
+        return;
+      }
+      const caseOnly = tab.handle && name.toLowerCase() === tab.name.toLowerCase();
+      if (caseOnly) throw new UnsupportedFile('Changing only capital letters is not supported yet.');
+      if (await exists(dir, name)) throw new UnsupportedFile(`${name} already exists in that folder.`);
+      const old = tab.handle;
+      const oldName = tab.name;
+      const doc = stateOf(tab).doc;
+      const handle = await dir.getFileHandle(name, { create: true });
+      const mtime = await writeFile(handle, doc.toString(), tab.eol, tab.bom);
+      Object.assign(tab, { handle, dir, name, mtime, saved: doc, problem: null });
+      // The old file goes only after the new one is safely written.
+      if (old) await dir.removeEntry(oldName);
+    });
+  } catch (e) {
+    toast(e instanceof UnsupportedFile ? e.message : `The file could not be renamed to ${name}.`);
+  }
+  void applyLanguage(tab);
+  void keepDraft(tab);
+  if (isDirty(tab)) scheduleSave(tab);
+  renderAll();
+  void renderTree();
+}
+
+async function saveAs(tab: Tab) {
+  try {
+    const handle = await showSaveFilePicker({ suggestedName: tab.name, ...(root ? { startIn: root } : {}) });
+    for (const other of tabs) {
+      if (other !== tab && other.handle && (await other.handle.isSameEntry(handle))) {
+        return toast(`${handle.name} is open in another tab. Close it first.`);
+      }
+    }
+    await inOrder(async () => {
+      const doc = stateOf(tab).doc;
+      const mtime = await writeFile(handle, doc.toString(), tab.eol, tab.bom);
+      Object.assign(tab, { handle, name: handle.name, dir: await parentOf(handle), mtime, saved: doc, problem: null });
+    });
+    void applyLanguage(tab);
+    void keepDraft(tab);
+    if (isDirty(tab)) scheduleSave(tab);
+    renderAll();
+    void renderTree();
+  } catch (e) {
+    if (!isError(e, 'AbortError')) toast('The file could not be saved there.');
+  }
+}
+
+// ---------- Save folder ----------
+
+async function pickFolder(): Promise<boolean> {
+  try {
+    const dir = await showDirectoryPicker({ id: 'papyrash', mode: 'readwrite', startIn: 'documents' });
+    if (!(await askWrite(dir))) {
+      toast('Papyrash needs permission to save in that folder.');
+      return false;
+    }
+    root = dir;
+    rootReady = true;
+    expanded.clear();
+    await dbSet('kv', 'root', dir);
+    void renderTree();
+    tabs.forEach((t) => !t.handle && scheduleSave(t));
+    return true;
+  } catch (e) {
+    if (!isError(e, 'AbortError')) toast('That folder could not be used. Try another one.');
+    return false;
+  }
+}
+
+async function reconnect() {
+  if (root && !rootReady) {
+    if (!(await askWrite(root))) return toast('The folder is still locked. Your text is kept in the browser.');
+    rootReady = true;
+  }
+  if (active.problem === 'permission' && active.handle) {
+    if (!(await askWrite(active.handle))) return toast('The file is still locked. Your text is kept in the browser.');
+    active.problem = null;
+  }
+  void renderTree();
+  await refresh();
+  view.focus();
+}
+
+async function refresh() {
+  for (const tab of [...tabs]) {
+    if (tab.problem === 'permission' && tab.handle && (await canWrite(tab.handle))) tab.problem = null;
+    await syncFromDisk(tab);
+    if (isDirty(tab)) scheduleSave(tab);
+  }
+  renderAll();
+}
+
+// ---------- Drawing ----------
+
+function renderAll() {
+  renderTabs();
+  renderBanner();
+  renderSave();
+  renderPosition();
+  renderWords();
+  $('s-lang').textContent = describe(active.name)?.name ?? 'Plain text';
+  document.title = `${active.name} | Papyrash`;
+  for (const row of document.querySelectorAll<HTMLElement>('.row.file')) markRow(row);
+}
+
+function renderTabs() {
+  $('tabs').replaceChildren(
+    ...tabs.map((tab) => {
+      const name = el('button', { className: 'name', textContent: tab.name, title: `${tab.name}. Double-click to rename.` });
+      name.setAttribute('role', 'tab');
+      name.setAttribute('aria-selected', String(tab === active));
+      name.addEventListener('click', () => tab !== active && activate(tab));
+      const close = el('button', { className: 'close', title: 'Close' });
+      close.setAttribute('aria-label', `Close ${tab.name}`);
+      close.addEventListener('click', () => void closeTab(tab));
+      const box = el('div', { className: 'tab' }, name, close);
+      box.dataset.id = tab.id;
+      box.setAttribute('aria-selected', String(tab === active));
+      box.classList.toggle('unsaved', isDirty(tab));
+      box.addEventListener('auxclick', (e) => e.button === 1 && void closeTab(tab));
+      return box;
+    }),
+  );
+  document.querySelector('.tab[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+// Delegated, because a click redraws the tabs and the second click lands on a new element.
+$('tabs').addEventListener('dblclick', (e) => {
+  const id = (e.target as Element).closest<HTMLElement>('.tab')?.dataset.id;
+  const tab = tabs.find((t) => t.id === id);
+  if (tab && !(e.target as Element).closest('.close')) void rename(tab);
+});
+
+function renderTab(tab: Tab) {
+  const box = document.querySelector<HTMLElement>(`.tab[data-id="${tab.id}"]`);
+  if (!box) return;
+  box.classList.toggle('unsaved', isDirty(tab));
+  if (box.firstChild!.textContent !== tab.name) renderAll();
+}
+
+function renderSave() {
+  $('s-save').textContent = !isDirty(active)
+    ? active.handle ? 'Saved' : 'New note'
+    : active.problem || (!active.handle && !rootReady) ? 'Not in a file yet' : 'Saving…';
+}
+
+function renderPosition() {
+  const { doc, selection } = view.state;
+  const line = doc.lineAt(selection.main.head);
+  const chosen = selection.ranges.reduce((n, r) => n + r.to - r.from, 0);
+  $('s-pos').textContent = `Line ${line.number}, column ${selection.main.head - line.from + 1}${chosen ? ` (${chosen} selected)` : ''}`;
+}
+
+let wordTimer = 0;
+const scheduleWords = () => {
+  clearTimeout(wordTimer);
+  wordTimer = window.setTimeout(renderWords, 300);
+};
+function renderWords() {
+  const n = view.state.doc.toString().match(/\S+/g)?.length ?? 0;
+  $('s-words').textContent = `${n.toLocaleString()} ${n === 1 ? 'word' : 'words'}`;
+}
+
+function renderBanner() {
+  const bar = $('banner');
+  const show = (text: string, ...buttons: [string, () => void][]) => {
+    bar.replaceChildren(el('span', { textContent: text }), ...buttons.map(([label, run]) => {
+      const b = el('button', { textContent: label });
+      b.addEventListener('click', run);
+      return b;
+    }));
+    bar.hidden = false;
+  };
+  const tab = active;
+  if (tab.problem === 'conflict') {
+    show(`${tab.name} was changed by another app while you had unsaved changes here.`,
+      ['Use the version on disk', () => void inOrder(async () => replaceText(tab, await readFile(tab.handle!))).then(renderAll, () => toast('The file could not be read.'))],
+      ['Keep my version', () => void inOrder(async () => {
+        const disk = await readFile(tab.handle!);
+        Object.assign(tab, { mtime: disk.mtime, problem: null });
+      }).then(() => save(tab), () => toast('The file could not be read.'))]);
+  } else if (tab.problem === 'missing') {
+    show(`${tab.name} was moved or deleted outside Papyrash. Your text is still here.`,
+      ['Save it again', () => {
+        Object.assign(tab, { handle: null, dir: null, saved: null, problem: null });
+        void save(tab).then(renderAll);
+      }],
+      ['Close tab', () => void closeTab(tab)]);
+  } else if (tab.problem === 'failed') {
+    show(`${tab.name} could not be saved. ${tab.error}`, ['Try again', () => {
+      tab.problem = null;
+      void save(tab);
+    }], ['Save as…', () => void saveAs(tab)]);
+  } else if (root && !rootReady) {
+    show(`Your browser needs your permission to use the folder "${root.name}" again. Until then, your text is kept in the browser.`,
+      ['Allow access', () => void reconnect()], ['Choose another folder', () => void pickFolder().then(renderAll)]);
+  } else if (tab.problem === 'permission') {
+    show(`Your browser needs your permission to save ${tab.name}.`, ['Allow saving', () => void reconnect()]);
+  } else bar.hidden = true;
+}
+
+const rowFiles = new WeakMap<HTMLElement, FileSystemFileHandle>();
+function markRow(row: HTMLElement) {
+  const handle = rowFiles.get(row);
+  row.classList.remove('current');
+  if (handle && active.handle?.name === handle.name) {
+    void handle.isSameEntry(active.handle).then((same) => row.classList.toggle('current', same));
+  }
+}
+
+let treeRun = 0;
+async function renderTree() {
+  $('files').hidden = !settings.files;
+  $('folder-name').textContent = root?.name ?? '';
+  if (!root || !settings.files) return;
+  const run = ++treeRun;
+  const rows: HTMLElement[] = [];
+  const walk = async (dir: FileSystemDirectoryHandle, depth: number, path: string) => {
+    for (const entry of await listDir(dir)) {
+      const key = `${path}/${entry.name}`;
+      const row = el('button', { className: 'row', textContent: entry.name, title: entry.name });
+      row.style.setProperty('--depth', String(depth));
+      rows.push(row);
+      if (entry.kind === 'directory') {
+        const isOpen = expanded.has(key);
+        row.classList.add('dir');
+        row.setAttribute('aria-expanded', String(isOpen));
+        row.addEventListener('click', () => {
+          if (!expanded.delete(key)) expanded.add(key);
+          void renderTree();
+        });
+        if (isOpen) await walk(entry as FileSystemDirectoryHandle, depth + 1, key);
+      } else {
+        const file = entry as FileSystemFileHandle;
+        row.classList.add('file');
+        rowFiles.set(row, file);
+        row.addEventListener('click', () => void openHandle(file, dir));
+      }
+    }
+  };
+  try {
+    if (rootReady) await walk(root, 0, '');
+  } catch {
+    rows.length = 0;
+  }
+  if (run !== treeRun) return;
+  if (!rows.length) rows.push(el('div', { className: 'empty', textContent: rootReady ? 'No files yet' : 'Waiting for access' }));
+  $('tree').replaceChildren(...rows);
+  if (active) rows.forEach(markRow);
+}
+
+// ---------- Look and settings ----------
+
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const isNight = () => settings.theme === 'night' || (settings.theme === 'auto' && systemDark.matches);
+
+function applyTheme() {
+  document.documentElement.dataset.theme = isNight() ? 'night' : 'day';
+  document.querySelector('meta[name="theme-color"]')!.setAttribute('content', isNight() ? '#131516' : '#e4e5e2');
+  $('s-theme').textContent = isNight() ? 'Day mode' : 'Night mode';
+  redrawMinimap();
+}
+
+/** The minimap copies the text colours once, so it is rebuilt when they change. */
+function redrawMinimap() {
+  if (!view || !settings.minimap) return;
+  view.dispatch({ effects: viewEffects({ ...settings, minimap: false }) });
+  view.dispatch({ effects: viewEffects(settings) });
+}
+
+function setTheme(theme: Settings['theme']) {
+  settings.theme = theme;
+  applyTheme();
+  void keepSettings();
+}
+
+function setSize(size: number) {
+  settings.size = Math.min(48, Math.max(9, Math.round(size)));
+  const place = view?.scrollSnapshot();
+  document.documentElement.style.setProperty('--size', `${settings.size}px`);
+  $('s-zoom').textContent = `${settings.size} px`;
+  if (view) {
+    view.requestMeasure();
+    view.dispatch({ effects: place });
+  }
+  void keepSettings();
+}
+
+async function openSettings() {
+  const folder = el('button', { type: 'button', textContent: 'Change…' });
+  const folderField = () => field('Save folder', `${root?.name ?? 'None'}. New notes go here. Existing files stay where they are.`, folder);
+  folder.addEventListener('click', (e) => {
+    e.preventDefault();
+    void pickFolder().then((ok) => {
+      if (!ok) return;
+      renderAll();
+      void openSettings();
+    });
+  });
+  const choose = (options: [string, string][], value: string, change: (v: string) => void) => {
+    const s = el('select');
+    options.forEach(([v, label]) => s.append(new Option(label, v, false, v === value)));
+    s.addEventListener('change', () => change(s.value));
+    return s;
+  };
+  const toggle = (key: keyof ViewSettings) => {
+    const box = el('input', { type: 'checkbox', checked: settings[key] });
+    box.addEventListener('change', () => {
+      settings[key] = box.checked;
+      view.dispatch({ effects: viewEffects(settings) });
+      void keepSettings();
+    });
+    return box;
+  };
+  const keys = el('dl');
+  const mod = mac ? '⌘' : 'Ctrl+';
+  const alt = mac ? '⌥⇧' : 'Alt+Shift+';
+  for (const [what, how] of [
+    ['New note', `${mod}N or ${alt}N`], ['Close tab', `${mod}W or ${alt}W`],
+    ['Reopen closed tab', `${mod}${mac ? '⇧' : 'Shift+'}T or ${alt}T`],
+    ['Next or previous tab', 'Ctrl+Tab, Ctrl+Shift+Tab'], ['Go to tab 1 to 9', `${mod}1 to ${mod}9`],
+    ['Open file', `${mod}O`], ['Save now, or name a new note', `${mod}S`], ['Save as', `${mod}${mac ? '⇧' : 'Shift+'}S`],
+    ['Find and replace', `${mod}F`], ['Go to line', 'Ctrl+G'], ['Select next match', `${mod}D`],
+    ['Text size', `${mod}+ , ${mod}- , ${mod}0`], ['Show files', `${mod}\\`],
+    ['Day or night', `${mod}${mac ? '⇧' : 'Shift+'}L`], ['Settings', `${mod},`],
+  ]) keys.append(el('dt', { textContent: what }), el('dd', { textContent: how }));
+
+  await sheet('Settings',
+    folderField(),
+    field('Appearance', '', choose([['auto', 'Match system'], ['day', 'Day'], ['night', 'Night']], settings.theme, (v) => setTheme(v as Settings['theme']))),
+    field('New notes are', '', choose([['txt', 'Plain text (.txt)'], ['md', 'Markdown (.md)']], settings.ext, (v) => {
+      settings.ext = v;
+      void keepSettings();
+    })),
+    field('Wrap long lines', '', toggle('wrap')),
+    field('Line numbers', '', toggle('lineNumbers')),
+    field('Minimap', '', toggle('minimap')),
+    el('details', {}, el('summary', { textContent: 'Keyboard shortcuts' }), keys,
+      el('p', { textContent: `In a normal browser tab, the browser keeps ${mod}N, ${mod}W and ${mod}${mac ? '⇧' : 'Shift+'}T for itself. Install Papyrash to use them, or use the second shortcut.` })));
+  if (!dialogOpen()) view.focus();
+}
+
+// ---------- Input ----------
+
+function onKey(e: KeyboardEvent) {
+  if (dialogOpen()) return;
+  const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  const plain = mod && !e.altKey && !e.shiftKey;
+  const shift = mod && !e.altKey && e.shiftKey;
+  const alt = e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey;
+  const k = e.key.toLowerCase();
+  let run: (() => unknown) | undefined;
+  if ((plain && k === 'n') || (alt && e.code === 'KeyN')) run = newTab;
+  else if ((plain && k === 'w') || (alt && e.code === 'KeyW')) run = () => closeTab(active);
+  else if ((shift && k === 't') || (alt && e.code === 'KeyT')) run = reopenClosed;
+  else if (plain && k === 't') run = newTab;
+  else if (e.ctrlKey && e.key === 'Tab') run = () => step(e.shiftKey ? -1 : 1);
+  else if (plain && /^[1-9]$/.test(k)) run = () => activate(tabs[k === '9' ? tabs.length - 1 : Math.min(+k, tabs.length) - 1]);
+  else if (plain && k === 'o') run = openPicker;
+  else if (plain && k === 's') run = () => (active.handle ? save(active) : rename(active));
+  else if (shift && k === 's') run = () => saveAs(active);
+  else if (mod && !e.altKey && (k === '=' || k === '+')) run = () => setSize(settings.size + 1);
+  else if (mod && !e.altKey && (k === '-' || k === '_')) run = () => setSize(settings.size - 1);
+  else if (plain && k === '0') run = () => setSize(15);
+  else if (plain && k === '\\') run = toggleFiles;
+  else if (shift && k === 'l') run = () => setTheme(isNight() ? 'day' : 'night');
+  else if (plain && k === ',') run = openSettings;
+  if (!run) return;
+  e.preventDefault();
+  e.stopPropagation();
+  void run();
+}
+
+function toggleFiles() {
+  settings.files = !settings.files;
+  void keepSettings();
+  void renderTree();
+}
+
+let wheel = 0;
+function onWheel(e: WheelEvent) {
+  if (!(e.ctrlKey || (mac && e.metaKey))) return; // A trackpad pinch arrives as ctrl + wheel.
+  e.preventDefault();
+  wheel += e.deltaY;
+  const notch = Math.abs(e.deltaY) >= 50 ? 50 : 12;
+  if (Math.abs(wheel) < notch) return;
+  setSize(settings.size - Math.sign(wheel));
+  wheel = 0;
+}
+
+async function onDrop(e: DragEvent) {
+  const items = [...(e.dataTransfer?.items ?? [])].filter((i) => i.kind === 'file');
+  if (!items.length) return;
+  e.preventDefault();
+  e.stopPropagation();
+  // The handles have to be requested before the first await.
+  const handles = await Promise.all(items.map((i) => i.getAsFileSystemHandle()));
+  for (const h of handles) if (h?.kind === 'file') await openHandle(h as FileSystemFileHandle, await parentOf(h as FileSystemFileHandle));
+}
+
+// ---------- Start ----------
+
+async function start() {
+  const [stored, session] = await Promise.all([
+    dbAll<StoredTab>('tabs'), dbGet<{ order: string[]; active?: string }>('kv', 'session'),
+  ]);
+  const order = session?.order ?? [];
+  const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+  tabs = stored.sort((a, b) => place(a.id) - place(b.id)).map(makeTab);
+  view = new EditorView({ parent: $('editor') });
+  $('welcome').hidden = true;
+  $('app').hidden = false;
+  if (tabs.length) activate(tabs.find((t) => t.id === session?.active) ?? tabs[0]);
+  else newTab();
+  view.dispatch({ scrollIntoView: true });
+
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('wheel', onWheel, { passive: false, capture: true });
+  window.addEventListener('dragover', (e) => e.dataTransfer?.types.includes('Files') && e.preventDefault(), true);
+  window.addEventListener('drop', (e) => void onDrop(e), true);
+  window.addEventListener('focus', () => {
+    void refresh();
+    void renderTree();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden') return;
+    for (const tab of tabs) {
+      if (tab.draftTimer) void keepDraft(tab);
+      if (isDirty(tab)) void save(tab);
+    }
+  });
+  window.addEventListener('beforeunload', (e) => {
+    const pending = tabs.filter((t) => t.draftTimer);
+    pending.forEach((t) => void keepDraft(t));
+    if (pending.length) e.preventDefault();
+  });
+
+  $('new-tab').addEventListener('click', newTab);
+  $('toggle-files').addEventListener('click', toggleFiles);
+  $('open-file').addEventListener('click', () => void openPicker());
+  $('s-zoom').addEventListener('click', () => setSize(15));
+  $('s-theme').addEventListener('click', () => setTheme(isNight() ? 'day' : 'night'));
+  $('s-settings').addEventListener('click', () => void openSettings());
+
+  void renderTree();
+  await refresh();
+  // Files opened from Finder or Explorer once the app is installed.
+  window.launchQueue?.setConsumer(async (params) => {
+    for (const h of params.files) if (h.kind === 'file') await openHandle(h as FileSystemFileHandle, await parentOf(h as FileSystemFileHandle));
+  });
+}
+
+function welcome(text?: string, button?: string, run?: () => Promise<boolean>) {
+  $('welcome').hidden = false;
+  if (text) $('welcome-text').textContent = text;
+  const b = $<HTMLButtonElement>('welcome-pick');
+  b.hidden = !!text && !button;
+  $('welcome-note').hidden = !!text;
+  if (button) b.textContent = button;
+  if (run) b.onclick = () => void run().then((ok) => (ok ? start() : undefined));
+}
+
+async function boot() {
+  Object.assign(settings, await dbGet<Partial<Settings>>('kv', 'settings'));
+  applyTheme();
+  setSize(settings.size);
+  systemDark.addEventListener('change', applyTheme);
+  if (!('showDirectoryPicker' in window)) {
+    return welcome('Papyrash saves straight to a folder on your computer, which this browser does not support. Open it in Chrome, Edge or another Chromium browser.');
+  }
+  root = (await dbGet<FileSystemDirectoryHandle>('kv', 'root')) ?? null;
+  if (!root) return welcome(undefined, undefined, pickFolder);
+  rootReady = await canWrite(root);
+  await start();
+}
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => toast('Offline use could not be set up.'));
+}
+
+// One window at a time. Two windows saving the same tabs would overwrite each other.
+void navigator.locks.request('papyrash-window', { ifAvailable: true }, (lock) => {
+  if (lock) {
+    void boot();
+    return new Promise(() => {});
+  }
+  welcome('Papyrash is already open in another window. Close that one and this window will take over.');
+  void navigator.locks.request('papyrash-window', () => {
+    location.reload();
+  });
+  return undefined;
+});

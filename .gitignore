@@ -1,0 +1,17 @@
+node_modules/
+.DS_Store
+
+# Logs
+*.log
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.npmrc
+
+# Editor folders
+.vscode/
+.idea/

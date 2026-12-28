@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#e4e5e2" />
+    <title>Papyrash</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app" hidden>
+      <header id="tabbar">
+        <button id="toggle-files" class="icon" title="Show or hide files" aria-label="Show or hide files">
+          <svg viewBox="0 0 16 16"><path d="M2 3.5h12v9H2zM6 3.5v9" /></svg>
+        </button>
+        <div id="tabs" role="tablist"></div>
+        <button id="new-tab" class="icon" title="New note" aria-label="New note">
+          <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg>
+        </button>
+      </header>
+      <nav id="files" aria-label="Files" hidden>
+        <div id="files-head"><span id="folder-name"></span><button id="open-file" class="text">Open file…</button></div>
+        <div id="tree"></div>
+      </nav>
+      <main>
+        <div id="banner" role="alert" hidden></div>
+        <div id="editor"></div>
+      </main>
+      <footer id="status">
+        <span id="s-save" role="status"></span>
+        <span id="s-pos"></span>
+        <span id="s-words"></span>
+        <span class="grow"></span>
+        <span id="s-lang"></span>
+        <button id="s-zoom" class="text" title="Reset text size"></button>
+        <button id="s-theme" class="text"></button>
+        <button id="s-settings" class="text">Settings</button>
+      </footer>
+    </div>
+
+    <section id="welcome" hidden>
+      <div>
+        <img src="/icon.svg" alt="" width="56" height="56" />
+        <h1>Papyrash</h1>
+        <p id="welcome-text">Choose a folder for your writing. Everything you type is saved there as ordinary files, on this computer only.</p>
+        <button id="welcome-pick" class="primary">Choose folder</button>
+        <p id="welcome-note">You can change the folder later in Settings.</p>
+      </div>
+    </section>
+
+    <dialog id="dialog"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

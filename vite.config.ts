@@ -1,0 +1,41 @@
+import { createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
+import { defineConfig, type Plugin } from 'vite';
+
+// Writes a service worker that stores the whole app on first visit, so the
+// installed app opens without the local server and without internet.
+function offline(): Plugin {
+  return {
+    name: 'offline',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      const files = [...Object.keys(bundle).filter((f) => f !== 'index.html'), ...readdirSync('public')].map((f) => `/${f}`);
+      const urls = ['/', ...files];
+      const hash = createHash('sha256');
+      for (const item of Object.values(bundle)) hash.update(item.type === 'chunk' ? item.code : item.source);
+      const version = hash.digest('hex').slice(0, 12);
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sw.js',
+        source: `const CACHE = 'papyrash-${version}';
+const URLS = ${JSON.stringify(urls)};
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(URLS.map((u) => new Request(u, { cache: 'reload' })))));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys()
+    .then((keys) => Promise.all(keys.filter((k) => k.startsWith('papyrash-') && k !== CACHE).map((k) => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const key = e.request.mode === 'navigate' ? '/' : e.request;
+  e.respondWith(caches.open(CACHE).then((c) => c.match(key)).then((hit) => hit || fetch(e.request)));
+});
+`,
+      });
+    },
+  };
+}
+
+export default defineConfig({ plugins: [offline()], build: { target: 'chrome122', chunkSizeWarningLimit: 1500 } });

@@ -1,0 +1,32 @@
+{
+  "name": "papyrash",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A quiet, local-first writing pad for Chromium browsers.",
+  "scripts": {
+    "start": "node serve.mjs",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/language-data": "^6.5.2",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5",
+    "@replit/codemirror-minimap": "^0.5.2",
+    "codemirror": "^6.0.2"
+  },
+  "devDependencies": {
+    "@types/wicg-file-system-access": "^2023.10.7",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}
