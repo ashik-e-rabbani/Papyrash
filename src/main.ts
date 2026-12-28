@@ -9,11 +9,16 @@ import { $, ask, askName, dialogOpen, el, field, sheet, toast } from './ui';
 
 const AUTOSAVE_MS = 700;
 const DRAFT_MS = 250;
+const DEFAULT_SIZE = 15;
+const DEFAULT_HACKER_SIZE = 20;
 const mac = /Mac/.test(navigator.platform);
 
 interface Settings extends ViewSettings {
   theme: 'auto' | 'day' | 'night';
   size: number;
+  hacker: boolean;
+  /** Hacker mode remembers its own text size. */
+  hackerSize: number;
   ext: string;
   files: boolean;
 }
@@ -54,17 +59,22 @@ interface StoredTab {
 }
 
 const settings: Settings = {
-  theme: 'auto', size: 15, ext: 'txt', files: true, wrap: true, lineNumbers: true, minimap: true,
+  theme: 'auto', size: DEFAULT_SIZE, hacker: false, hackerSize: DEFAULT_HACKER_SIZE, ext: 'txt', files: true, wrap: true, lineNumbers: true, minimap: true,
 };
 let root: FileSystemDirectoryHandle | null = null;
 let rootReady = false;
 let tabs: Tab[] = [];
 let active: Tab;
 let view: EditorView;
+let full = false;
 const closed: StoredTab[] = [];
 const expanded = new Set<string>();
 
 // ---------- Helpers ----------
+
+const bare: ViewSettings = { wrap: true, lineNumbers: false, minimap: false };
+/** Hacker mode in full screen shows only the text, whatever the settings say. */
+const look = (): ViewSettings => (settings.hacker && full ? bare : settings);
 
 const stateOf = (tab: Tab) => (tab === active && view ? view.state : tab.state);
 const textOf = (tab: Tab) => stateOf(tab).doc.toString();
@@ -154,7 +164,7 @@ function activate(tab: Tab) {
   }
   active = tab;
   view.setState(tab.state);
-  view.dispatch({ effects: [...viewEffects(settings), ...(tab.scroll ? [tab.scroll] : [])] });
+  view.dispatch({ effects: [...viewEffects(look()), ...(tab.scroll ? [tab.scroll] : [])] });
   view.focus();
   renderAll();
   void keepSession();
@@ -343,7 +353,7 @@ function replaceText(tab: Tab, disk: Awaited<ReturnType<typeof readFile>>) {
   tab.saved = tab.state.doc;
   if (tab === active) {
     view.setState(tab.state);
-    if (tab.scroll) view.dispatch({ effects: tab.scroll });
+    view.dispatch({ effects: [...viewEffects(look()), ...(tab.scroll ? [tab.scroll] : [])] });
   }
   void applyLanguage(tab);
   void keepDraft(tab);
@@ -620,16 +630,16 @@ const isNight = () => settings.theme === 'night' || (settings.theme === 'auto' &
 
 function applyTheme() {
   document.documentElement.dataset.theme = isNight() ? 'night' : 'day';
-  document.querySelector('meta[name="theme-color"]')!.setAttribute('content', isNight() ? '#131516' : '#e4e5e2');
+  document.querySelector('meta[name="theme-color"]')!.setAttribute('content', settings.hacker ? '#000000' : isNight() ? '#131516' : '#e4e5e2');
   $('s-theme').textContent = isNight() ? 'Day mode' : 'Night mode';
   redrawMinimap();
 }
 
 /** The minimap copies the text colours once, so it is rebuilt when they change. */
 function redrawMinimap() {
-  if (!view || !settings.minimap) return;
-  view.dispatch({ effects: viewEffects({ ...settings, minimap: false }) });
-  view.dispatch({ effects: viewEffects(settings) });
+  if (!view || !look().minimap) return;
+  view.dispatch({ effects: viewEffects({ ...look(), minimap: false }) });
+  view.dispatch({ effects: viewEffects(look()) });
 }
 
 function setTheme(theme: Settings['theme']) {
@@ -638,16 +648,57 @@ function setTheme(theme: Settings['theme']) {
   void keepSettings();
 }
 
-function setSize(size: number) {
-  settings.size = Math.min(48, Math.max(9, Math.round(size)));
+const currentSize = () => (settings.hacker ? settings.hackerSize : settings.size);
+const resetSize = () => setSize(settings.hacker ? DEFAULT_HACKER_SIZE : DEFAULT_SIZE);
+
+function setSize(wanted: number) {
+  const size = Math.min(48, Math.max(9, Math.round(wanted)));
+  if (settings.hacker) settings.hackerSize = size;
+  else settings.size = size;
   const place = view?.scrollSnapshot();
-  document.documentElement.style.setProperty('--size', `${settings.size}px`);
-  $('s-zoom').textContent = `${settings.size} px`;
+  document.documentElement.style.setProperty('--size', `${size}px`);
+  $('s-zoom').textContent = `${size} px`;
   if (view) {
     view.requestMeasure();
     view.dispatch({ effects: place });
   }
   void keepSettings();
+}
+
+/** Redraws the editor after hacker mode or full screen changes, keeping the cursor in view. */
+function applyLook() {
+  const on = settings.hacker;
+  document.documentElement.toggleAttribute('data-hacker', on);
+  document.documentElement.toggleAttribute('data-full', full);
+  $('s-hacker').setAttribute('aria-pressed', String(on));
+  $('s-hacker').title = on ? 'Leave hacker mode' : 'Green text on black';
+  $('s-full').title = full ? 'Leave full screen' : 'Full screen';
+  $('s-full').setAttribute('aria-label', $('s-full').title);
+  view.dispatch({ effects: viewEffects(look()) });
+  applyTheme();
+  setSize(currentSize());
+  view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest', yMargin: 40 }) });
+  view.focus();
+}
+
+function setHacker(on: boolean) {
+  if (on === settings.hacker) return;
+  settings.hacker = on;
+  applyLook();
+  void keepSettings();
+}
+
+/** In hacker mode, full screen also hides the tabs, files and status line. */
+function setFull(on: boolean) {
+  if (on === full) return;
+  full = on;
+  applyLook();
+  if (on) {
+    // If the browser refuses, the clean layout still fills the window.
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(
+      () => (full ? undefined : document.exitFullscreen()), () => {},
+    );
+  } else if (document.fullscreenElement) void document.exitFullscreen();
 }
 
 async function openSettings() {
@@ -671,7 +722,7 @@ async function openSettings() {
     const box = el('input', { type: 'checkbox', checked: settings[key] });
     box.addEventListener('change', () => {
       settings[key] = box.checked;
-      view.dispatch({ effects: viewEffects(settings) });
+      view.dispatch({ effects: viewEffects(look()) });
       void keepSettings();
     });
     return box;
@@ -686,6 +737,7 @@ async function openSettings() {
     ['Open file', `${mod}O`], ['Save now, or name a new note', `${mod}S`], ['Save as', `${mod}${mac ? '⇧' : 'Shift+'}S`],
     ['Find and replace', `${mod}F`], ['Go to line', 'Ctrl+G'], ['Select next match', `${mod}D`],
     ['Text size', `${mod}+ , ${mod}- , ${mod}0`], ['Show files', `${mod}\\`],
+    ['Hacker mode', `${mod}${mac ? '⇧' : 'Shift+'}Enter`], ['Full screen', `${mod}${mac ? '⇧' : 'Shift+'}F, Esc to leave`],
     ['Day or night', `${mod}${mac ? '⇧' : 'Shift+'}L`], ['Settings', `${mod},`],
   ]) keys.append(el('dt', { textContent: what }), el('dd', { textContent: how }));
 
@@ -723,10 +775,14 @@ function onKey(e: KeyboardEvent) {
   else if (plain && k === 'o') run = openPicker;
   else if (plain && k === 's') run = () => (active.handle ? save(active) : rename(active));
   else if (shift && k === 's') run = () => saveAs(active);
-  else if (mod && !e.altKey && (k === '=' || k === '+')) run = () => setSize(settings.size + 1);
-  else if (mod && !e.altKey && (k === '-' || k === '_')) run = () => setSize(settings.size - 1);
-  else if (plain && k === '0') run = () => setSize(15);
+  else if (mod && !e.altKey && (k === '=' || k === '+')) run = () => setSize(currentSize() + 1);
+  else if (mod && !e.altKey && (k === '-' || k === '_')) run = () => setSize(currentSize() - 1);
+  else if (plain && k === '0') run = resetSize;
   else if (plain && k === '\\') run = toggleFiles;
+  else if (shift && k === 'enter') run = () => setHacker(!settings.hacker);
+  else if (shift && k === 'f') run = () => setFull(!full);
+  // Escape first closes the search bar if it is open.
+  else if (full && k === 'escape' && !document.querySelector('.cm-panel')) run = () => setFull(false);
   else if (shift && k === 'l') run = () => setTheme(isNight() ? 'day' : 'night');
   else if (plain && k === ',') run = openSettings;
   if (!run) return;
@@ -748,7 +804,7 @@ function onWheel(e: WheelEvent) {
   wheel += e.deltaY;
   const notch = Math.abs(e.deltaY) >= 50 ? 50 : 12;
   if (Math.abs(wheel) < notch) return;
-  setSize(settings.size - Math.sign(wheel));
+  setSize(currentSize() - Math.sign(wheel));
   wheel = 0;
 }
 
@@ -776,7 +832,7 @@ async function start() {
   $('app').hidden = false;
   if (tabs.length) activate(tabs.find((t) => t.id === session?.active) ?? tabs[0]);
   else newTab();
-  view.dispatch({ scrollIntoView: true });
+  applyLook();
 
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('wheel', onWheel, { passive: false, capture: true });
@@ -802,7 +858,13 @@ async function start() {
   $('new-tab').addEventListener('click', newTab);
   $('toggle-files').addEventListener('click', toggleFiles);
   $('open-file').addEventListener('click', () => void openPicker());
-  $('s-zoom').addEventListener('click', () => setSize(15));
+  $('s-zoom').addEventListener('click', resetSize);
+  $('s-hacker').addEventListener('click', () => setHacker(!settings.hacker));
+  $('s-full').addEventListener('click', () => setFull(!full));
+  // The browser itself handles Escape in full screen, so follow it out.
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) setFull(false);
+  });
   $('s-theme').addEventListener('click', () => setTheme(isNight() ? 'day' : 'night'));
   $('s-settings').addEventListener('click', () => void openSettings());
 
@@ -827,7 +889,7 @@ function welcome(text?: string, button?: string, run?: () => Promise<boolean>) {
 async function boot() {
   Object.assign(settings, await dbGet<Partial<Settings>>('kv', 'settings'));
   applyTheme();
-  setSize(settings.size);
+  setSize(currentSize());
   systemDark.addEventListener('change', applyTheme);
   if (!('showDirectoryPicker' in window)) {
     return welcome('Papyrash saves straight to a folder on your computer, which this browser does not support. Open it in Chrome, Edge or another Chromium browser.');

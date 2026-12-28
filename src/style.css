@@ -17,6 +17,14 @@
   --c-comment: #7f8886; --c-keyword: #d78fbd; --c-string: #93c9a1; --c-number: #e0a070;
   --c-function: #84b6e6; --c-type: #dcbb6c; --c-property: #7cc4c6; --c-punct: #a3aaa8; --c-bad: #f28b82;
 }
+:root[data-hacker] {
+  color-scheme: dark;
+  --bg: #000000; --chrome: #000000; --raised: #0b140d; --line: #1f4a2b;
+  --ink: #3fe06a; --dim: #2b9c4a; --accent: #3fe06a; --on-accent: #00210a;
+  --select: #14522a; --active: transparent; --match: #1d6b37; --warn: #0b2411; --warn-ink: #7df09b;
+  --c-comment: var(--dim); --c-keyword: var(--ink); --c-string: var(--ink); --c-number: var(--ink);
+  --c-function: var(--ink); --c-type: var(--ink); --c-property: var(--ink); --c-punct: var(--ink); --c-bad: var(--ink);
+}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
@@ -47,6 +55,10 @@ button { cursor: pointer; }
 .icon { width: 38px; flex: none; border: 0; background: none; color: var(--dim); padding: 0; }
 .icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; vertical-align: middle; }
 .icon:hover, button.text:hover { color: var(--ink); }
+button.with-icon { display: inline-flex; align-items: center; gap: 6px; height: 100%; }
+button.with-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+button[aria-pressed="true"] { color: var(--accent); }
+:root:not([data-full]) .leave, :root[data-full] .enter { display: none; }
 button.text { border: 0; background: none; color: var(--dim); padding: 0 2px; white-space: nowrap; }
 
 #files { grid-area: files; width: 220px; background: var(--chrome); overflow: auto; padding: 4px 0 16px; }
@@ -92,6 +104,21 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .cm-editor .cm-button { background: var(--raised); border: 1px solid var(--line); border-radius: 5px; font-size: 13px; }
 .cm-editor .cm-panel [name="close"] { color: var(--ink); font-size: 18px; }
 .cm-editor .cm-minimap-gutter { background: var(--bg); }
+
+/* Hacker mode. In full screen it is one centred column, and the status line shows when the pointer reaches the bottom edge. */
+:root[data-hacker] #s-theme { display: none; }
+:root[data-hacker] :is(#tabbar, #files) { border-color: var(--line); border-style: solid; border-width: 0 0 1px; }
+:root[data-hacker] #files { border-width: 0 1px 0 0; }
+:root[data-hacker] #status { border-top: 1px solid var(--line); }
+:root[data-hacker] .cm-editor .cm-cursor { border-left: 1ch solid var(--accent); margin-left: 0; opacity: .6; }
+:root[data-hacker][data-full] #app { grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr); }
+:root[data-hacker][data-full] :is(#tabbar, #files, #s-lang) { display: none; }
+:root[data-hacker][data-full] #status { position: fixed; inset: auto 0 0; height: 40px; padding: 0 24px; border: 0; opacity: 0; transition: opacity .15s; z-index: 5; }
+:root[data-hacker][data-full] #status:is(:hover, :focus-within) { opacity: 1; }
+:root[data-hacker][data-full] .cm-editor .cm-scroller { line-height: 1.7; scrollbar-width: none; }
+:root[data-hacker][data-full] .cm-editor .cm-content { max-width: calc(68ch + 48px); margin: 0 auto; padding: 14vh 0 0; }
+:root[data-hacker][data-full] .cm-editor .cm-line { padding: 0 24px; }
+@media (prefers-reduced-motion: reduce) { #status { transition: none !important; } }
 
 #welcome { height: 100%; display: grid; place-items: center; padding: 24px; }
 #welcome > div { max-width: 400px; }
