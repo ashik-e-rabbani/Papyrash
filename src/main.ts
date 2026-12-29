@@ -741,21 +741,17 @@ function renderTab(tab: Tab) {
 
 function renderSave() {
   $('s-save').textContent = !isDirty(active)
-    ? active.handle ? 'Saved' : 'New note'
+    ? active.handle ? savedAt(active.mtime) : 'New note'
     : active.problem || (!active.handle && !rootReady) ? 'Not in a file yet' : 'Saving…';
-  const when = active.handle && active.mtime ? new Date(active.mtime) : null;
-  $('s-time').hidden = !when;
-  $('s-time').textContent = when ? `Updated ${shortTime(when)}` : '';
-  $('s-time').title = when ? `The file was last updated on ${when.toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'medium' })}` : '';
 }
 
-/** Only the time for today, with the date for older files. */
-function shortTime(when: Date): string {
-  const now = new Date();
-  const time: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit' };
-  if (when.toDateString() === now.toDateString()) return when.toLocaleTimeString(undefined, time);
-  const year = when.getFullYear() === now.getFullYear() ? undefined : 'numeric';
-  return when.toLocaleString(undefined, { day: 'numeric', month: 'short', year, ...time });
+/** "Saved at Today 3:42:56 PM", or "Saved at 28/12/2026 3:42:56 PM" for another day. */
+function savedAt(mtime: number): string {
+  if (!mtime) return 'Saved';
+  const when = new Date(mtime);
+  const today = when.toDateString() === new Date().toDateString();
+  const day = today ? 'Today' : when.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return `Saved at ${day} ${when.toLocaleTimeString('en-US')}`;
 }
 
 function renderPosition() {
