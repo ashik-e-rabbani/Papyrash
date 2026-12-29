@@ -115,7 +115,11 @@ const keepDraft = (tab: Tab) => {
 };
 const keepSession = () => dbSet('kv', 'session', { order: tabs.map((t) => t.id), active: active?.id });
 const keepSettings = () => dbSet('kv', 'settings', { ...settings });
-const keepPlaces = () => Promise.all([dbSet('kv', 'folders', folders), dbSet('kv', 'singles', singles)]);
+/** The tabs show paths, and those depend on which folders are listed. */
+const keepPlaces = () => {
+  renderTabs();
+  return Promise.all([dbSet('kv', 'folders', folders), dbSet('kv', 'singles', singles)]);
+};
 
 // ---------- Tabs ----------
 
@@ -288,6 +292,13 @@ async function parentOf(handle: FileSystemFileHandle): Promise<FileSystemDirecto
   if (!dir || !(await canRead(dir))) return null;
   for (const part of (await dir.resolve(handle))!.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
   return dir;
+}
+
+/** The browser never tells the full path, only the way from a folder in the left bar. */
+async function pathOf(handle: FileSystemFileHandle): Promise<string> {
+  const home = await homeOf(handle);
+  if (!home) return `${handle.name}\nThe browser does not tell which folder this file is in. Add its folder to see it.`;
+  return [home.name, ...(await home.resolve(handle))!].join('/');
 }
 
 /** `near` opens the browser's folder window where that file is. */
@@ -689,7 +700,8 @@ function renderAll() {
 function renderTabs() {
   $('tabs').replaceChildren(
     ...tabs.map((tab) => {
-      const name = el('button', { className: 'name', textContent: tab.name, title: `${tab.name}. Double-click to rename.` });
+      const name = el('button', { className: 'name', textContent: tab.name, title: `${tab.name}\nDouble-click to rename.` });
+      if (tab.handle) void pathOf(tab.handle).then((path) => (name.title = `${path}\nDouble-click to rename.`));
       name.setAttribute('role', 'tab');
       name.setAttribute('aria-selected', String(tab === active));
       name.addEventListener('click', () => tab !== active && activate(tab));
@@ -841,16 +853,18 @@ function groupHead(group: Group): HTMLElement {
   return head;
 }
 
-async function folderRows(dir: FileSystemDirectoryHandle, path: string, depth = 0): Promise<HTMLElement[]> {
+/** `path` is what people see on hover. `key` is unique, even when two folders have the same name. */
+async function folderRows(dir: FileSystemDirectoryHandle, parent: string, path: string, depth = 0): Promise<HTMLElement[]> {
   const rows: HTMLElement[] = [];
   for (const entry of await listDir(dir)) {
+    const key = `${parent}/${entry.name}`;
+    const title = `${path}/${entry.name}`;
     if (entry.kind === 'file') {
-      rows.push(fileRow(entry as FileSystemFileHandle, dir, `${path}/${entry.name}`, depth));
+      rows.push(fileRow(entry as FileSystemFileHandle, dir, key, depth, title));
       continue;
     }
-    const key = `${path}/${entry.name}`;
     const isOpen = expanded.has(key);
-    const row = el('button', { className: 'row dir', textContent: entry.name, title: entry.name });
+    const row = el('button', { className: 'row dir', textContent: entry.name, title });
     row.dataset.key = key;
     row.style.setProperty('--depth', String(depth));
     row.setAttribute('aria-expanded', String(isOpen));
@@ -859,13 +873,13 @@ async function folderRows(dir: FileSystemDirectoryHandle, path: string, depth = 
       void renderTree();
     });
     rows.push(row);
-    if (isOpen) rows.push(...await folderRows(entry as FileSystemDirectoryHandle, key, depth + 1));
+    if (isOpen) rows.push(...await folderRows(entry as FileSystemDirectoryHandle, key, title, depth + 1));
   }
   return rows;
 }
 
-function fileRow(file: FileSystemFileHandle, dir: FileSystemDirectoryHandle | null, key: string, depth: number): HTMLElement {
-  const row = el('button', { className: 'row file', textContent: file.name, title: file.name });
+function fileRow(file: FileSystemFileHandle, dir: FileSystemDirectoryHandle | null, key: string, depth: number, title: string): HTMLElement {
+  const row = el('button', { className: 'row file', textContent: file.name, title });
   row.dataset.key = key;
   row.style.setProperty('--depth', String(depth));
   rowFiles.set(row, file);
@@ -888,7 +902,7 @@ const emptyRow = (text: string) => el('div', { className: 'empty', textContent: 
 
 async function groupRows(group: Group): Promise<HTMLElement[]> {
   const { dir } = group;
-  if (!dir) return singles.map((file, i) => fileRow(file, null, `singles/${i}`, 0));
+  if (!dir) return Promise.all(singles.map(async (file, i) => fileRow(file, null, `singles/${i}`, 0, await pathOf(file))));
   try {
     if (dir === root ? !rootReady : !(await canRead(dir))) {
       const row = emptyRow('Waiting for access');
@@ -899,7 +913,7 @@ async function groupRows(group: Group): Promise<HTMLElement[]> {
       }
       return [row];
     }
-    const rows = await folderRows(dir, group.id);
+    const rows = await folderRows(dir, group.id, dir.name);
     return rows.length ? rows : [emptyRow('No files yet')];
   } catch {
     return [emptyRow('This folder cannot be read. It may have been moved or deleted.')];
