@@ -6,7 +6,7 @@ import { createState, describe, languageEffect, type Reading, viewEffects, type 
 import {
   askWrite, canWrite, copyFile, createUnique, type Eol, exists, isError, listDir, readFile, UnsupportedFile, writeFile,
 } from './files';
-import { $, ask, askName, dialogOpen, el, field, openMenu, sheet, toast } from './ui';
+import { $, ask, askName, dialogOpen, el, field, FILE_TYPES, openMenu, sheet, toast } from './ui';
 
 const AUTOSAVE_MS = 700;
 const DRAFT_MS = 250;
@@ -150,15 +150,15 @@ async function applyLanguage(tab: Tab) {
   }
 }
 
-function untitledName(): string {
+function untitledName(ext: string): string {
   const taken = new Set(tabs.map((t) => t.name));
-  let name = `Untitled.${settings.ext}`;
-  for (let n = 2; taken.has(name); n++) name = `Untitled ${n}.${settings.ext}`;
+  let name = `Untitled.${ext}`;
+  for (let n = 2; taken.has(name); n++) name = `Untitled ${n}.${ext}`;
   return name;
 }
 
-function newTab() {
-  const tab = makeTab({ name: untitledName() });
+function newTab(ext = settings.ext) {
+  const tab = makeTab({ name: untitledName(ext) });
   tabs.push(tab);
   activate(tab);
   void keepDraft(tab);
@@ -251,6 +251,9 @@ async function openPicker() {
     if (!isError(e, 'AbortError')) toast('The file could not be opened.');
   }
 }
+
+const newFileMenu = () => openMenu($('new-file'), FILE_TYPES.map(([ext, label]) => ({ label: `${label} (.${ext})`, run: () => newTab(ext) })));
+const openChoices = () => openMenu($('open'), [{ label: 'Open file…', run: () => void openPicker() }]);
 
 /** Finds which folder inside the save folder holds this file, if any. */
 async function parentOf(handle: FileSystemFileHandle): Promise<FileSystemDirectoryHandle | null> {
@@ -684,7 +687,6 @@ function markRow(row: HTMLElement) {
 let treeRun = 0;
 async function renderTree() {
   $('files').hidden = !settings.files;
-  $('folder-name').textContent = root?.name ?? '';
   if (!root || !settings.files) return;
   const run = ++treeRun;
   const rows: HTMLElement[] = [];
@@ -888,10 +890,10 @@ function onKey(e: KeyboardEvent) {
   const alt = e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey;
   const k = e.key.toLowerCase();
   let run: (() => unknown) | undefined;
-  if ((plain && k === 'n') || (alt && e.code === 'KeyN')) run = newTab;
+  if ((plain && k === 'n') || (alt && e.code === 'KeyN')) run = () => newTab();
   else if ((plain && k === 'w') || (alt && e.code === 'KeyW')) run = () => closeTab(active);
   else if ((shift && k === 't') || (alt && e.code === 'KeyT')) run = reopenClosed;
-  else if (plain && k === 't') run = newTab;
+  else if (plain && k === 't') run = () => newTab();
   else if (e.ctrlKey && e.key === 'Tab') run = () => step(e.shiftKey ? -1 : 1);
   else if (plain && /^[1-9]$/.test(k)) run = () => activate(tabs[k === '9' ? tabs.length - 1 : Math.min(+k, tabs.length) - 1]);
   else if (plain && k === 'o') run = openPicker;
@@ -977,9 +979,10 @@ async function start() {
     if (pending.length) e.preventDefault();
   });
 
-  $('new-tab').addEventListener('click', newTab);
+  $('new-tab').addEventListener('click', () => newTab());
   $('toggle-files').addEventListener('click', toggleFiles);
-  $('open-file').addEventListener('click', () => void openPicker());
+  $('new-file').addEventListener('click', newFileMenu);
+  $('open').addEventListener('click', openChoices);
   $('s-zoom').addEventListener('click', resetSize);
   $('s-hacker').addEventListener('click', () => setHacker(!settings.hacker));
   $('s-full').addEventListener('click', () => setFull(!full));
