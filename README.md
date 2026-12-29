@@ -59,6 +59,10 @@ Every push to `main` is built and published to GitHub Pages by `.github/workflow
 | `src/ui.ts`, `src/style.css` | Dialogs and appearance |
 | `serve.mjs` | Small local server |
 
+## Help out
+
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how it works.
+
 ## Licence
 
 MIT. See `LICENSE`. The packages Papyrash uses are credited in `THIRD_PARTY_LICENSES.txt`.
