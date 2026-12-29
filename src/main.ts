@@ -725,6 +725,19 @@ function renderSave() {
   $('s-save').textContent = !isDirty(active)
     ? active.handle ? 'Saved' : 'New note'
     : active.problem || (!active.handle && !rootReady) ? 'Not in a file yet' : 'Saving…';
+  const when = active.handle && active.mtime ? new Date(active.mtime) : null;
+  $('s-time').hidden = !when;
+  $('s-time').textContent = when ? `Updated ${shortTime(when)}` : '';
+  $('s-time').title = when ? `The file was last updated on ${when.toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'medium' })}` : '';
+}
+
+/** Only the time for today, with the date for older files. */
+function shortTime(when: Date): string {
+  const now = new Date();
+  const time: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit' };
+  if (when.toDateString() === now.toDateString()) return when.toLocaleTimeString(undefined, time);
+  const year = when.getFullYear() === now.getFullYear() ? undefined : 'numeric';
+  return when.toLocaleString(undefined, { day: 'numeric', month: 'short', year, ...time });
 }
 
 function renderPosition() {
