@@ -1,5 +1,6 @@
 import type { EditorState, Text } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
+import { author, version, versionName } from '../package.json';
 import { dbAll, dbDel, dbGet, dbSet } from './db';
 import { createState, describe, languageEffect, type Reading, viewEffects, type ViewSettings } from './editor';
 import {
@@ -869,7 +870,11 @@ async function openSettings() {
     field('Line numbers', '', toggle('lineNumbers')),
     field('Minimap', '', toggle('minimap')),
     el('details', {}, el('summary', { textContent: 'Keyboard shortcuts' }), keys,
-      el('p', { textContent: `In a normal browser tab, the browser keeps ${mod}N, ${mod}W and ${mod}${mac ? '⇧' : 'Shift+'}T for itself. Install Papyrash to use them, or use the second shortcut.` })));
+      el('p', { textContent: `In a normal browser tab, the browser keeps ${mod}N, ${mod}W and ${mod}${mac ? '⇧' : 'Shift+'}T for itself. Install Papyrash to use them, or use the second shortcut.` })),
+    el('section', { className: 'about' },
+      el('strong', { textContent: 'Papyrash' }),
+      el('span', { textContent: `Version ${version} "${versionName}"` }),
+      el('span', { textContent: `© 2026 ${author}. MIT licence.` })));
   if (!dialogOpen()) view.focus();
 }
 

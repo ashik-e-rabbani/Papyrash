@@ -1,9 +1,12 @@
 {
   "name": "papyrash",
   "version": "0.3.0",
+  "versionName": "Sada Kagoj",
   "private": true,
   "type": "module",
   "description": "A quiet, local-first writing pad for Chromium browsers.",
+  "author": "Ashik Rabbani",
+  "license": "MIT",
   "scripts": {
     "start": "node serve.mjs",
     "dev": "vite",
