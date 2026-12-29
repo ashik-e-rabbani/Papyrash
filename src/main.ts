@@ -1071,7 +1071,7 @@ async function openSettings() {
   await sheet('Settings',
     folderField(),
     field('Appearance', '', choose([['auto', 'Match system'], ['day', 'Day'], ['night', 'Night']], settings.theme, (v) => setTheme(v as Settings['theme']))),
-    field('New notes are', '', choose([['txt', 'Plain text (.txt)'], ['md', 'Markdown (.md)']], settings.ext, (v) => {
+    field('New notes are', 'Used by the + button and the new note shortcut.', choose(FILE_TYPES.map(([ext, label]) => [ext, `${label} (.${ext})`]), settings.ext, (v) => {
       settings.ext = v;
       void keepSettings();
     })),
