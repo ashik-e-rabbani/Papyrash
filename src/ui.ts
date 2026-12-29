@@ -9,12 +9,21 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 let toastTimer = 0;
-export function toast(message: string) {
+/** With an action, a button is shown too, and the message stays longer. */
+export function toast(message: string, action?: [label: string, run: () => void]) {
   const box = $('toast');
   box.textContent = message;
+  if (action) {
+    const b = el('button', { textContent: action[0] });
+    b.addEventListener('click', () => {
+      box.hidden = true;
+      action[1]();
+    });
+    box.append(b);
+  }
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (box.hidden = true), 5000);
+  toastTimer = window.setTimeout(() => (box.hidden = true), action ? 12000 : 5000);
 }
 
 const dialog = () => $<HTMLDialogElement>('dialog');

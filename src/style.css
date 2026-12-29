@@ -94,9 +94,11 @@ button.text { border: 0; background: none; color: var(--dim); padding: 0 2px; wh
 #menu button { display: block; width: 100%; border: 0; border-radius: 5px; background: none; text-align: left; padding: 6px 10px; }
 #menu button:is(:hover, :focus) { background: var(--select); outline: none; }
 #menu .danger { color: var(--c-bad); }
+.row.dir { padding-left: calc(16px + var(--depth, 0) * 14px); }
 .row.dir::before { content: "▸"; display: inline-block; width: 14px; color: var(--dim); }
 .row.dir[aria-expanded="true"]::before { content: "▾"; }
 .empty { padding: 4px 12px 4px 30px; color: var(--dim); }
+.empty button { display: block; margin-top: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--ink); padding: 3px 10px; }
 
 main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #editor { flex: 1; min-height: 0; }
@@ -176,4 +178,5 @@ dialog details p { margin: 14px 0 0; color: var(--dim); }
 dialog .about { display: grid; gap: 2px; margin-top: 10px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--dim); }
 dialog .about strong { color: var(--ink); }
 #toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 7px; max-width: 80vw; }
+#toast button { margin-left: 12px; border: 0; background: none; padding: 0; color: inherit; font-weight: 600; text-decoration: underline; }
 @media (max-width: 560px) { #files { width: 150px; } #s-lang, #s-words { display: none; } #status { gap: 10px; } }
