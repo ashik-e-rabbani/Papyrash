@@ -4,9 +4,9 @@ import { author, version, versionName } from '../package.json';
 import { dbAll, dbDel, dbGet, dbSet } from './db';
 import { createState, describe, languageEffect, type Reading, viewEffects, type ViewSettings } from './editor';
 import {
-  askWrite, canWrite, copyFile, createUnique, type Eol, exists, isError, listDir, readFile, UnsupportedFile, writeFile,
+  askRead, askWrite, canRead, canWrite, copyFile, createUnique, type Eol, exists, isError, listDir, readFile, UnsupportedFile, writeFile,
 } from './files';
-import { $, ask, askName, dialogOpen, el, field, openMenu, sheet, toast } from './ui';
+import { $, ask, askName, dialogOpen, el, field, FILE_TYPES, openMenu, sheet, toast } from './ui';
 
 const AUTOSAVE_MS = 700;
 const DRAFT_MS = 250;
@@ -66,12 +66,18 @@ const settings: Settings = {
 };
 let root: FileSystemDirectoryHandle | null = null;
 let rootReady = false;
+/** Folders opened besides the save folder, in the order they were opened. */
+let folders: { id: string; dir: FileSystemDirectoryHandle }[] = [];
+/** Files opened on their own, from a folder that is not in the left bar. */
+let singles: FileSystemFileHandle[] = [];
 let tabs: Tab[] = [];
 let active: Tab;
 let view: EditorView;
 let full = false;
 const closed: StoredTab[] = [];
 const expanded = new Set<string>();
+/** Groups in the left bar that are folded away. */
+let folded = new Set<string>();
 
 // ---------- Helpers ----------
 
@@ -109,6 +115,7 @@ const keepDraft = (tab: Tab) => {
 };
 const keepSession = () => dbSet('kv', 'session', { order: tabs.map((t) => t.id), active: active?.id });
 const keepSettings = () => dbSet('kv', 'settings', { ...settings });
+const keepPlaces = () => Promise.all([dbSet('kv', 'folders', folders), dbSet('kv', 'singles', singles)]);
 
 // ---------- Tabs ----------
 
@@ -150,15 +157,15 @@ async function applyLanguage(tab: Tab) {
   }
 }
 
-function untitledName(): string {
+function untitledName(ext: string): string {
   const taken = new Set(tabs.map((t) => t.name));
-  let name = `Untitled.${settings.ext}`;
-  for (let n = 2; taken.has(name); n++) name = `Untitled ${n}.${settings.ext}`;
+  let name = `Untitled.${ext}`;
+  for (let n = 2; taken.has(name); n++) name = `Untitled ${n}.${ext}`;
   return name;
 }
 
-function newTab() {
-  const tab = makeTab({ name: untitledName() });
+function newTab(ext = settings.ext) {
+  const tab = makeTab({ name: untitledName(ext) });
   tabs.push(tab);
   activate(tab);
   void keepDraft(tab);
@@ -221,11 +228,13 @@ async function reopenClosed() {
   scheduleSave(tab);
 }
 
-async function openHandle(handle: FileSystemFileHandle, dir: FileSystemDirectoryHandle | null = null) {
+/** Tells whether the file is now open. */
+async function openHandle(handle: FileSystemFileHandle, dir: FileSystemDirectoryHandle | null = null): Promise<boolean> {
   for (const tab of tabs) {
     if (tab.handle && (await tab.handle.isSameEntry(handle))) {
       activate(tab);
-      return syncFromDisk(tab);
+      await syncFromDisk(tab);
+      return true;
     }
   }
   try {
@@ -238,28 +247,122 @@ async function openHandle(handle: FileSystemFileHandle, dir: FileSystemDirectory
     } else tabs.push(tab);
     activate(tab);
     void keepDraft(tab);
+    return true;
   } catch (e) {
     toast(e instanceof UnsupportedFile ? e.message : `${handle.name} could not be opened.`);
+    return false;
   }
+}
+
+/** Opens a file that was not chosen in the left bar, and lists it there. */
+async function openFrom(handle: FileSystemFileHandle) {
+  if (await openHandle(handle, await parentOf(handle))) await listSingle(handle);
 }
 
 async function openPicker() {
   try {
     const handles = await showOpenFilePicker({ multiple: true, ...(root ? { startIn: root } : {}) });
-    for (const h of handles) await openHandle(h, await parentOf(h));
+    for (const h of handles) await openFrom(h);
   } catch (e) {
     if (!isError(e, 'AbortError')) toast('The file could not be opened.');
   }
 }
 
-/** Finds which folder inside the save folder holds this file, if any. */
+const newFileMenu = () => openMenu($('new-file'), FILE_TYPES.map(([ext, label]) => ({ label: `${label} (.${ext})`, run: () => newTab(ext) })));
+const openChoices = () => openMenu($('open'), [
+  { label: 'Open file…', run: () => void openPicker() },
+  { label: 'Open folder…', run: () => void openFolder() },
+]);
+
+// ---------- Other folders ----------
+
+/** Finds the folder in the left bar that holds this file, at any depth. */
+async function homeOf(handle: FileSystemFileHandle): Promise<FileSystemDirectoryHandle | null> {
+  for (const dir of [...(root ? [root] : []), ...folders.map((f) => f.dir)]) if (await dir.resolve(handle)) return dir;
+  return null;
+}
+
+/** Finds the exact folder that holds this file, if it is somewhere in the left bar. */
 async function parentOf(handle: FileSystemFileHandle): Promise<FileSystemDirectoryHandle | null> {
-  if (!root || !rootReady) return null;
-  const path = await root.resolve(handle);
-  if (!path) return null;
-  let dir = root;
-  for (const part of path.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+  let dir = await homeOf(handle);
+  if (!dir || !(await canRead(dir))) return null;
+  for (const part of (await dir.resolve(handle))!.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
   return dir;
+}
+
+/** `near` opens the browser's folder window where that file is. */
+async function openFolder(near?: FileSystemFileHandle) {
+  try {
+    const dir = await showDirectoryPicker({ id: 'papyrash-open', mode: 'readwrite', ...(near ? { startIn: near } : {}) });
+    await addFolder(dir);
+  } catch (e) {
+    if (!isError(e, 'AbortError')) toast('That folder could not be opened.');
+  }
+}
+
+async function addFolder(dir: FileSystemDirectoryHandle) {
+  let id = root && (await root.isSameEntry(dir)) ? 'default' : '';
+  for (const f of folders) if (!id && (await f.dir.isSameEntry(dir))) id = f.id;
+  if (id) toast(`${dir.name} is already in the list.`);
+  else {
+    id = crypto.randomUUID();
+    folders.push({ id, dir });
+  }
+  unfold(id);
+  await tidyPlaces();
+  settings.files = true;
+  void keepSettings();
+  await renderTree();
+  [...document.querySelectorAll<HTMLElement>('.fold')].find((n) => n.dataset.key === id)?.scrollIntoView({ block: 'nearest' });
+}
+
+/** Drops what is listed twice, and single files whose folder is now listed. */
+async function tidyPlaces() {
+  const keep = async <T extends { dir: FileSystemHandle }>(list: T[], first: FileSystemHandle[]) => {
+    const out: T[] = [];
+    for (const item of list) {
+      const same = await Promise.all([...first, ...out.map((o) => o.dir)].map((h) => h.isSameEntry(item.dir)));
+      if (!same.includes(true)) out.push(item);
+    }
+    return out;
+  };
+  folders = await keep(folders, root ? [root] : []);
+  const loose = [];
+  for (const file of singles) if (!(await homeOf(file))) loose.push({ dir: file });
+  singles = (await keep(loose, [])).map((item) => item.dir);
+  await keepPlaces();
+}
+
+async function listSingle(file: FileSystemFileHandle) {
+  if (await homeOf(file)) return;
+  for (const other of singles) if (await other.isSameEntry(file)) return;
+  singles.push(file);
+  unfold('singles');
+  await keepPlaces();
+  void renderTree();
+  toast(`${file.name} is listed under Single files.`, ['Add its folder', () => void openFolder(file)]);
+}
+
+/** Takes a group out of the left bar. Nothing on disk changes, and open tabs keep saving. */
+async function clearGroup({ id, name }: Group) {
+  const before = { folders, singles };
+  if (id === 'singles') singles = [];
+  else folders = folders.filter((f) => f.id !== id);
+  await keepPlaces();
+  void renderTree();
+  view.focus();
+  toast(`${name} was removed from the list. The files are still on your computer.`, ['Undo', () => {
+    // Anything opened since then stays. tidyPlaces drops what is now listed twice.
+    folders = [...before.folders, ...folders.filter((f) => !before.folders.includes(f))];
+    singles = [...before.singles, ...singles.filter((f) => !before.singles.includes(f))];
+    void tidyPlaces().then(renderTree);
+  }]);
+}
+
+async function allowFolder(dir: FileSystemDirectoryHandle) {
+  if (!(await askWrite(dir))) return toast(`${dir.name} is still locked.`);
+  void renderTree();
+  await refresh();
 }
 
 // ---------- Saving ----------
@@ -426,6 +529,7 @@ async function saveAs(tab: Tab) {
       const mtime = await writeFile(handle, doc.toString(), tab.eol, tab.bom);
       Object.assign(tab, { handle, name: handle.name, dir: await parentOf(handle), mtime, saved: doc, problem: null });
     });
+    await listSingle(handle);
     void applyLanguage(tab);
     void keepDraft(tab);
     if (isDirty(tab)) scheduleSave(tab);
@@ -443,21 +547,25 @@ async function tabFor(file: FileSystemFileHandle): Promise<Tab | undefined> {
   return undefined;
 }
 
-function fileMenu(anchor: HTMLElement, file: FileSystemFileHandle, dir: FileSystemDirectoryHandle) {
+/** Without its folder, the browser does not let a file be renamed, copied beside itself or deleted. */
+function fileMenu(anchor: HTMLElement, file: FileSystemFileHandle, dir: FileSystemDirectoryHandle | null) {
   const openAs = async (change: (tab: Tab) => void) => {
+    if (!dir && !(await askRead(file))) return;
     await openHandle(file, dir);
     const tab = await tabFor(file);
     if (tab && tab === active) change(tab);
   };
   openMenu(anchor, [
-    { label: 'Save as…', run: () => void saveCopy(file, dir) },
-    { label: 'Rename…', run: () => void renameFile(file, dir) },
+    ...(dir ? [
+      { label: 'Save as…', run: () => void saveCopy(file, dir) },
+      { label: 'Rename…', run: () => void renameFile(file, dir) },
+    ] : [{ label: 'Add its folder…', run: () => void openFolder(file) }]),
     { label: 'Open in hacker mode', run: () => void openAs((tab) => {
       if (tab.reading) setReading(tab, false);
       setHacker(true);
     }) },
     { label: 'Open in read mode', run: () => void openAs((tab) => setReading(tab, true)) },
-    { label: 'Delete…', danger: true, run: () => void deleteFile(file, dir) },
+    ...(dir ? [{ label: 'Delete…', danger: true, run: () => void deleteFile(file, dir) }] : []),
   ]);
 }
 
@@ -528,8 +636,9 @@ async function pickFolder(): Promise<boolean> {
     }
     root = dir;
     rootReady = true;
-    expanded.clear();
+    for (const key of expanded) if (key.startsWith('default/')) expanded.delete(key);
     await dbSet('kv', 'root', dir);
+    await tidyPlaces();
     void renderTree();
     tabs.forEach((t) => !t.handle && scheduleSave(t));
     return true;
@@ -545,7 +654,8 @@ async function reconnect() {
     rootReady = true;
   }
   if (active.problem === 'permission' && active.handle) {
-    if (!(await askWrite(active.handle))) return toast('The file is still locked. Your text is kept in the browser.');
+    // Asking for the whole folder saves a question for every other file in it.
+    if (!(await askWrite((await homeOf(active.handle)) ?? active.handle))) return toast('The file is still locked. Your text is kept in the browser.');
     active.problem = null;
   }
   void renderTree();
@@ -681,55 +791,127 @@ function markRow(row: HTMLElement) {
   }
 }
 
+/** One folder in the left bar with its files below it, or the single files. */
+interface Group {
+  id: string;
+  name: string;
+  /** null for the single files. */
+  dir: FileSystemDirectoryHandle | null;
+}
+
+function unfold(id: string) {
+  if (folded.delete(id)) void dbSet('kv', 'folded', [...folded]);
+}
+
+function toggleFold(id: string) {
+  if (!folded.delete(id)) folded.add(id);
+  void dbSet('kv', 'folded', [...folded]);
+  void renderTree();
+}
+
+function groupHead(group: Group): HTMLElement {
+  const { id, name } = group;
+  const fold = el('button', { className: 'fold', textContent: name, title: name });
+  fold.dataset.key = id;
+  fold.setAttribute('aria-expanded', String(!folded.has(id)));
+  fold.addEventListener('click', () => toggleFold(id));
+  const head = el('div', { className: 'group-head' }, fold);
+  if (id === 'default') {
+    head.classList.add('default');
+    head.append(el('span', { className: 'note', textContent: 'Default' }));
+  } else {
+    const clear = el('button', { className: 'clear', textContent: 'Clear', title: 'Remove from this list. The files stay on your computer.' });
+    clear.setAttribute('aria-label', `Remove ${name} from the list`);
+    clear.addEventListener('click', () => void clearGroup(group));
+    head.append(clear);
+  }
+  return head;
+}
+
+async function folderRows(dir: FileSystemDirectoryHandle, path: string, depth = 0): Promise<HTMLElement[]> {
+  const rows: HTMLElement[] = [];
+  for (const entry of await listDir(dir)) {
+    if (entry.kind === 'file') {
+      rows.push(fileRow(entry as FileSystemFileHandle, dir, `${path}/${entry.name}`, depth));
+      continue;
+    }
+    const key = `${path}/${entry.name}`;
+    const isOpen = expanded.has(key);
+    const row = el('button', { className: 'row dir', textContent: entry.name, title: entry.name });
+    row.dataset.key = key;
+    row.style.setProperty('--depth', String(depth));
+    row.setAttribute('aria-expanded', String(isOpen));
+    row.addEventListener('click', () => {
+      if (!expanded.delete(key)) expanded.add(key);
+      void renderTree();
+    });
+    rows.push(row);
+    if (isOpen) rows.push(...await folderRows(entry as FileSystemDirectoryHandle, key, depth + 1));
+  }
+  return rows;
+}
+
+function fileRow(file: FileSystemFileHandle, dir: FileSystemDirectoryHandle | null, key: string, depth: number): HTMLElement {
+  const row = el('button', { className: 'row file', textContent: file.name, title: file.name });
+  row.dataset.key = key;
+  row.style.setProperty('--depth', String(depth));
+  rowFiles.set(row, file);
+  row.addEventListener('click', async () => {
+    if (dir || (await askRead(file))) await openHandle(file, dir);
+  });
+  const more = el('button', { className: 'more', textContent: '⋮', title: 'More' });
+  more.setAttribute('aria-label', `More actions for ${file.name}`);
+  more.setAttribute('aria-haspopup', 'menu');
+  more.addEventListener('click', () => fileMenu(more, file, dir));
+  const item = el('div', { className: 'item' }, row, more);
+  item.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    fileMenu(more, file, dir);
+  });
+  return item;
+}
+
+const emptyRow = (text: string) => el('div', { className: 'empty', textContent: text });
+
+async function groupRows(group: Group): Promise<HTMLElement[]> {
+  const { dir } = group;
+  if (!dir) return singles.map((file, i) => fileRow(file, null, `singles/${i}`, 0));
+  try {
+    if (dir === root ? !rootReady : !(await canRead(dir))) {
+      const row = emptyRow('Waiting for access');
+      if (dir !== root) {
+        const allow = el('button', { textContent: 'Allow access' });
+        allow.addEventListener('click', () => void allowFolder(dir));
+        row.append(allow);
+      }
+      return [row];
+    }
+    const rows = await folderRows(dir, group.id);
+    return rows.length ? rows : [emptyRow('No files yet')];
+  } catch {
+    return [emptyRow('This folder cannot be read. It may have been moved or deleted.')];
+  }
+}
+
 let treeRun = 0;
 async function renderTree() {
   $('files').hidden = !settings.files;
-  $('folder-name').textContent = root?.name ?? '';
   if (!root || !settings.files) return;
   const run = ++treeRun;
-  const rows: HTMLElement[] = [];
-  const walk = async (dir: FileSystemDirectoryHandle, depth: number, path: string) => {
-    for (const entry of await listDir(dir)) {
-      const key = `${path}/${entry.name}`;
-      const row = el('button', { className: 'row', textContent: entry.name, title: entry.name });
-      row.style.setProperty('--depth', String(depth));
-      if (entry.kind === 'directory') {
-        const isOpen = expanded.has(key);
-        row.classList.add('dir');
-        rows.push(row);
-        row.setAttribute('aria-expanded', String(isOpen));
-        row.addEventListener('click', () => {
-          if (!expanded.delete(key)) expanded.add(key);
-          void renderTree();
-        });
-        if (isOpen) await walk(entry as FileSystemDirectoryHandle, depth + 1, key);
-      } else {
-        const file = entry as FileSystemFileHandle;
-        row.classList.add('file');
-        rowFiles.set(row, file);
-        row.addEventListener('click', () => void openHandle(file, dir));
-        const more = el('button', { className: 'more', textContent: '⋮', title: 'More' });
-        more.setAttribute('aria-label', `More actions for ${file.name}`);
-        more.setAttribute('aria-haspopup', 'menu');
-        more.addEventListener('click', () => fileMenu(more, file, dir));
-        const item = el('div', { className: 'item' }, row, more);
-        item.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          fileMenu(more, file, dir);
-        });
-        rows.push(item);
-      }
-    }
-  };
-  try {
-    if (rootReady) await walk(root, 0, '');
-  } catch {
-    rows.length = 0;
-  }
+  const groups: Group[] = [
+    { id: 'default', name: root.name, dir: root },
+    ...folders.map(({ id, dir }) => ({ id, name: dir.name, dir })),
+    ...(singles.length ? [{ id: 'singles', name: 'Single files', dir: null }] : []),
+  ];
+  const boxes = await Promise.all(groups.map(async (group) =>
+    el('section', { className: 'group' }, groupHead(group), ...(folded.has(group.id) ? [] : await groupRows(group)))));
   if (run !== treeRun) return;
-  if (!rows.length) rows.push(el('div', { className: 'empty', textContent: rootReady ? 'No files yet' : 'Waiting for access' }));
-  $('tree').replaceChildren(...rows);
-  if (active) $('tree').querySelectorAll<HTMLElement>('.row.file').forEach(markRow);
+  const tree = $('tree');
+  // Drawing again replaces every row, so keep the keyboard where it was.
+  const focused = tree.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+  tree.replaceChildren(...boxes);
+  if (focused) [...tree.querySelectorAll<HTMLElement>('[data-key]')].find((n) => n.dataset.key === focused)?.focus();
+  if (active) tree.querySelectorAll<HTMLElement>('.row.file').forEach(markRow);
 }
 
 // ---------- Look and settings ----------
@@ -888,10 +1070,10 @@ function onKey(e: KeyboardEvent) {
   const alt = e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey;
   const k = e.key.toLowerCase();
   let run: (() => unknown) | undefined;
-  if ((plain && k === 'n') || (alt && e.code === 'KeyN')) run = newTab;
+  if ((plain && k === 'n') || (alt && e.code === 'KeyN')) run = () => newTab();
   else if ((plain && k === 'w') || (alt && e.code === 'KeyW')) run = () => closeTab(active);
   else if ((shift && k === 't') || (alt && e.code === 'KeyT')) run = reopenClosed;
-  else if (plain && k === 't') run = newTab;
+  else if (plain && k === 't') run = () => newTab();
   else if (e.ctrlKey && e.key === 'Tab') run = () => step(e.shiftKey ? -1 : 1);
   else if (plain && /^[1-9]$/.test(k)) run = () => activate(tabs[k === '9' ? tabs.length - 1 : Math.min(+k, tabs.length) - 1]);
   else if (plain && k === 'o') run = openPicker;
@@ -937,7 +1119,7 @@ async function onDrop(e: DragEvent) {
   e.stopPropagation();
   // The handles have to be requested before the first await.
   const handles = await Promise.all(items.map((i) => i.getAsFileSystemHandle()));
-  for (const h of handles) if (h?.kind === 'file') await openHandle(h as FileSystemFileHandle, await parentOf(h as FileSystemFileHandle));
+  for (const h of handles) if (h?.kind === 'file') await openFrom(h as FileSystemFileHandle);
 }
 
 // ---------- Start ----------
@@ -977,9 +1159,10 @@ async function start() {
     if (pending.length) e.preventDefault();
   });
 
-  $('new-tab').addEventListener('click', newTab);
+  $('new-tab').addEventListener('click', () => newTab());
   $('toggle-files').addEventListener('click', toggleFiles);
-  $('open-file').addEventListener('click', () => void openPicker());
+  $('new-file').addEventListener('click', newFileMenu);
+  $('open').addEventListener('click', openChoices);
   $('s-zoom').addEventListener('click', resetSize);
   $('s-hacker').addEventListener('click', () => setHacker(!settings.hacker));
   $('s-full').addEventListener('click', () => setFull(!full));
@@ -995,7 +1178,7 @@ async function start() {
   await refresh();
   // Files opened from Finder or Explorer once the app is installed.
   window.launchQueue?.setConsumer(async (params) => {
-    for (const h of params.files) if (h.kind === 'file') await openHandle(h as FileSystemFileHandle, await parentOf(h as FileSystemFileHandle));
+    for (const h of params.files) if (h.kind === 'file') await openFrom(h as FileSystemFileHandle);
   });
 }
 
@@ -1011,6 +1194,9 @@ function welcome(text?: string, button?: string, run?: () => Promise<boolean>) {
 
 async function boot() {
   Object.assign(settings, await dbGet<Partial<Settings>>('kv', 'settings'));
+  folded = new Set(await dbGet<string[]>('kv', 'folded'));
+  folders = (await dbGet<typeof folders>('kv', 'folders')) ?? [];
+  singles = (await dbGet<typeof singles>('kv', 'singles')) ?? [];
   applyTheme();
   setSize(currentSize());
   systemDark.addEventListener('change', applyTheme);

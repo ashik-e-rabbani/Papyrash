@@ -22,7 +22,10 @@
         </button>
       </header>
       <nav id="files" aria-label="Files" hidden>
-        <div id="files-head"><span id="folder-name"></span><button id="open-file" class="text">Open file…</button></div>
+        <div id="files-head">
+          <button id="new-file" class="with-icon" aria-haspopup="menu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>New file</button>
+          <button id="open" class="with-icon" aria-haspopup="menu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 12.8V3.2h4.4l1.6 1.9h6.4v7.7z" /></svg>Open</button>
+        </div>
         <div id="tree"></div>
       </nav>
       <main>

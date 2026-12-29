@@ -60,6 +60,17 @@ export async function writeFile(handle: FileSystemFileHandle, text: string, eol:
 
 export const canWrite = async (h: FileSystemHandle) => (await h.queryPermission({ mode: 'readwrite' })) === 'granted';
 
+export const canRead = async (h: FileSystemHandle) => (await h.queryPermission({ mode: 'read' })) === 'granted';
+
+/** Only works from a click or a key press. */
+export async function askRead(h: FileSystemHandle): Promise<boolean> {
+  try {
+    return (await canRead(h)) || (await h.requestPermission({ mode: 'read' })) === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 /** Only works from a click or a key press. */
 export async function askWrite(h: FileSystemHandle): Promise<boolean> {
   try {
