@@ -72,6 +72,8 @@ let view: EditorView;
 let full = false;
 const closed: StoredTab[] = [];
 const expanded = new Set<string>();
+/** Groups in the left bar that are folded away. */
+let folded = new Set<string>();
 
 // ---------- Helpers ----------
 
@@ -684,54 +686,96 @@ function markRow(row: HTMLElement) {
   }
 }
 
+/** One folder in the left bar, with its files below it. */
+interface Group {
+  id: string;
+  name: string;
+  /** null when the browser needs a click before it shows the folder again. */
+  dir: FileSystemDirectoryHandle | null;
+}
+
+function toggleFold(id: string) {
+  if (!folded.delete(id)) folded.add(id);
+  void dbSet('kv', 'folded', [...folded]);
+  void renderTree();
+}
+
+function groupHead({ id, name }: Group): HTMLElement {
+  const fold = el('button', { className: 'fold', textContent: name, title: name });
+  fold.dataset.key = id;
+  fold.setAttribute('aria-expanded', String(!folded.has(id)));
+  fold.addEventListener('click', () => toggleFold(id));
+  return el('div', { className: 'group-head default' }, fold, el('span', { className: 'note', textContent: 'Default' }));
+}
+
+async function folderRows(dir: FileSystemDirectoryHandle, path: string, depth = 0): Promise<HTMLElement[]> {
+  const rows: HTMLElement[] = [];
+  for (const entry of await listDir(dir)) {
+    if (entry.kind === 'file') {
+      rows.push(fileRow(entry as FileSystemFileHandle, dir, `${path}/${entry.name}`, depth));
+      continue;
+    }
+    const key = `${path}/${entry.name}`;
+    const isOpen = expanded.has(key);
+    const row = el('button', { className: 'row dir', textContent: entry.name, title: entry.name });
+    row.dataset.key = key;
+    row.style.setProperty('--depth', String(depth));
+    row.setAttribute('aria-expanded', String(isOpen));
+    row.addEventListener('click', () => {
+      if (!expanded.delete(key)) expanded.add(key);
+      void renderTree();
+    });
+    rows.push(row);
+    if (isOpen) rows.push(...await folderRows(entry as FileSystemDirectoryHandle, key, depth + 1));
+  }
+  return rows;
+}
+
+function fileRow(file: FileSystemFileHandle, dir: FileSystemDirectoryHandle, key: string, depth: number): HTMLElement {
+  const row = el('button', { className: 'row file', textContent: file.name, title: file.name });
+  row.dataset.key = key;
+  row.style.setProperty('--depth', String(depth));
+  rowFiles.set(row, file);
+  row.addEventListener('click', () => void openHandle(file, dir));
+  const more = el('button', { className: 'more', textContent: '⋮', title: 'More' });
+  more.setAttribute('aria-label', `More actions for ${file.name}`);
+  more.setAttribute('aria-haspopup', 'menu');
+  more.addEventListener('click', () => fileMenu(more, file, dir));
+  const item = el('div', { className: 'item' }, row, more);
+  item.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    fileMenu(more, file, dir);
+  });
+  return item;
+}
+
+const emptyRow = (text: string) => el('div', { className: 'empty', textContent: text });
+
+async function groupRows(group: Group): Promise<HTMLElement[]> {
+  if (!group.dir) return [emptyRow('Waiting for access')];
+  try {
+    const rows = await folderRows(group.dir, group.id);
+    return rows.length ? rows : [emptyRow('No files yet')];
+  } catch {
+    return [emptyRow('This folder cannot be read. It may have been moved or deleted.')];
+  }
+}
+
 let treeRun = 0;
 async function renderTree() {
   $('files').hidden = !settings.files;
   if (!root || !settings.files) return;
   const run = ++treeRun;
-  const rows: HTMLElement[] = [];
-  const walk = async (dir: FileSystemDirectoryHandle, depth: number, path: string) => {
-    for (const entry of await listDir(dir)) {
-      const key = `${path}/${entry.name}`;
-      const row = el('button', { className: 'row', textContent: entry.name, title: entry.name });
-      row.style.setProperty('--depth', String(depth));
-      if (entry.kind === 'directory') {
-        const isOpen = expanded.has(key);
-        row.classList.add('dir');
-        rows.push(row);
-        row.setAttribute('aria-expanded', String(isOpen));
-        row.addEventListener('click', () => {
-          if (!expanded.delete(key)) expanded.add(key);
-          void renderTree();
-        });
-        if (isOpen) await walk(entry as FileSystemDirectoryHandle, depth + 1, key);
-      } else {
-        const file = entry as FileSystemFileHandle;
-        row.classList.add('file');
-        rowFiles.set(row, file);
-        row.addEventListener('click', () => void openHandle(file, dir));
-        const more = el('button', { className: 'more', textContent: '⋮', title: 'More' });
-        more.setAttribute('aria-label', `More actions for ${file.name}`);
-        more.setAttribute('aria-haspopup', 'menu');
-        more.addEventListener('click', () => fileMenu(more, file, dir));
-        const item = el('div', { className: 'item' }, row, more);
-        item.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          fileMenu(more, file, dir);
-        });
-        rows.push(item);
-      }
-    }
-  };
-  try {
-    if (rootReady) await walk(root, 0, '');
-  } catch {
-    rows.length = 0;
-  }
+  const groups: Group[] = [{ id: 'default', name: root.name, dir: rootReady ? root : null }];
+  const boxes = await Promise.all(groups.map(async (group) =>
+    el('section', { className: 'group' }, groupHead(group), ...(folded.has(group.id) ? [] : await groupRows(group)))));
   if (run !== treeRun) return;
-  if (!rows.length) rows.push(el('div', { className: 'empty', textContent: rootReady ? 'No files yet' : 'Waiting for access' }));
-  $('tree').replaceChildren(...rows);
-  if (active) $('tree').querySelectorAll<HTMLElement>('.row.file').forEach(markRow);
+  const tree = $('tree');
+  // Drawing again replaces every row, so keep the keyboard where it was.
+  const focused = tree.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+  tree.replaceChildren(...boxes);
+  if (focused) [...tree.querySelectorAll<HTMLElement>('[data-key]')].find((n) => n.dataset.key === focused)?.focus();
+  if (active) tree.querySelectorAll<HTMLElement>('.row.file').forEach(markRow);
 }
 
 // ---------- Look and settings ----------
@@ -1014,6 +1058,7 @@ function welcome(text?: string, button?: string, run?: () => Promise<boolean>) {
 
 async function boot() {
   Object.assign(settings, await dbGet<Partial<Settings>>('kv', 'settings'));
+  folded = new Set(await dbGet<string[]>('kv', 'folded'));
   applyTheme();
   setSize(currentSize());
   systemDark.addEventListener('change', applyTheme);
