@@ -9,8 +9,8 @@ function offline(): Plugin {
     name: 'offline',
     apply: 'build',
     generateBundle(_, bundle) {
-      const files = [...Object.keys(bundle).filter((f) => f !== 'index.html'), ...readdirSync('public')].map((f) => `/${f}`);
-      const urls = ['/', ...files];
+      const files = [...Object.keys(bundle).filter((f) => f !== 'index.html'), ...readdirSync('public')];
+      const urls = ['./', ...files];
       const hash = createHash('sha256');
       for (const item of Object.values(bundle)) hash.update(item.type === 'chunk' ? item.code : item.source);
       for (const f of readdirSync('public').sort()) hash.update(readFileSync(`public/${f}`));
@@ -30,7 +30,7 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
-  const key = e.request.mode === 'navigate' ? '/' : e.request;
+  const key = e.request.mode === 'navigate' ? './' : e.request;
   e.respondWith(caches.open(CACHE).then((c) => c.match(key)).then((hit) => hit || fetch(e.request)));
 });
 `,
@@ -39,4 +39,9 @@ self.addEventListener('fetch', (e) => {
   };
 }
 
-export default defineConfig({ plugins: [offline()], build: { target: 'chrome122', chunkSizeWarningLimit: 1500 } });
+export default defineConfig({
+  // Relative paths, so the same build works on localhost and in a folder such as /Papyrash/ on GitHub Pages.
+  base: './',
+  plugins: [offline()],
+  build: { target: 'chrome122', chunkSizeWarningLimit: 1500 },
+});

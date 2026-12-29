@@ -161,6 +161,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 #welcome h1 { font: 600 30px/1.2 var(--mono); margin: 18px 0 8px; letter-spacing: -.02em; }
 #welcome p { font-size: 15px; line-height: 1.5; margin: 0 0 20px; }
 #welcome .primary { font-size: 15px; padding: 9px 18px; }
+#welcome .install { font-size: 15px; padding: 9px 18px; margin-left: 6px; border: 1px solid var(--line); background: var(--raised); border-radius: 6px; }
 #welcome-note { color: var(--dim); font-size: 13px !important; margin-top: 14px !important; }
 
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--ink); padding: 20px; width: min(440px, calc(100vw - 32px)); }

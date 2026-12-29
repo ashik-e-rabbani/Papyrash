@@ -1210,8 +1210,25 @@ async function boot() {
 }
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => toast('Offline use could not be set up.'));
+  navigator.serviceWorker.register('./sw.js').catch(() => toast('Offline use could not be set up.'));
 }
+
+// Chromium offers this when the app can be installed and is not installed yet.
+let installPrompt: InstallPromptEvent | null = null;
+const installButtons = document.querySelectorAll<HTMLButtonElement>('.install');
+const showInstall = (on: boolean) => installButtons.forEach((b) => (b.hidden = !on));
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  showInstall(true);
+});
+window.addEventListener('appinstalled', () => showInstall(false));
+installButtons.forEach((b) => b.addEventListener('click', () => {
+  // The prompt can only be used once. Chromium sends a new event if it is offered again.
+  void installPrompt?.prompt();
+  installPrompt = null;
+  showInstall(false);
+}));
 
 // One window at a time. Two windows saving the same tabs would overwrite each other.
 void navigator.locks.request('papyrash-window', { ifAvailable: true }, (lock) => {

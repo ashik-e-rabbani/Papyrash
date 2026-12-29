@@ -2,16 +2,21 @@
 
 Open source writing tool. It saves straight to a folder on your computer, and runs in Chrome, Edge and other Chromium browsers.
 
-## Start it
+## Install it
+
+1. Open https://ashik-e-rabbani.github.io/Papyrash/ in Chrome or Edge on a computer.
+2. Click **Install app**, or the install icon at the right of the address bar.
+3. Choose the folder where your writing should be saved.
+
+After that it opens like any other app and works without internet. Your writing never leaves your computer.
+
+## Run it from the code
 
 You need [Node.js](https://nodejs.org) 20.19 or newer.
 
     npm start
 
-This opens http://localhost:4747. If your default browser is not Chromium based, open that address in Chrome or Edge instead.
-
-1. Choose the folder where your writing should be saved.
-2. Install the app with the install icon at the right of the address bar. After that it opens like any other app, even when `npm start` is not running.
+This opens http://localhost:4747. Opening `index.html` directly does not work, because browsers block apps like this outside a web address. The version at localhost keeps its own settings and open tabs, separate from the installed one above.
 
 ## Hacker mode, full screen and read mode
 
@@ -42,6 +47,8 @@ The ⋮ menu beside each file also has save as another type, rename and delete.
     npm run build    # rebuilds dist, which npm start serves
 
 After a rebuild, run `npm start`, open the app once so it can fetch the update, then close it fully and open it again.
+
+Every push to `main` is built and published to GitHub Pages by `.github/workflows/pages.yml`. Installed copies fetch the new version the next time they open online, and use it after a full close and reopen.
 
 | File | What it does |
 | --- | --- |
