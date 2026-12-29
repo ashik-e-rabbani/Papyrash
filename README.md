@@ -48,3 +48,5 @@ After a rebuild, run `npm start`, open the app once so it can fetch the update, 
 ## Licence
 
 MIT. See `LICENSE`. The packages Papyrash uses are credited in `THIRD_PARTY_LICENSES.txt`.
+
+© 2026 Ashik Rabbani
