@@ -21,6 +21,13 @@ This opens http://localhost:4747. If your default browser is not Chromium based,
 
 The ⋮ menu beside each file also has save as another type, rename and delete.
 
+## The left bar
+
+- **New file** offers a choice of file types. **Open** opens a file or a whole folder.
+- Your save folder is always first and marked "Default". Other folders you open are listed below it with all their files, and stay there after a restart. The browser may ask for access again.
+- A file opened on its own is listed under "Single files". Choose **Add its folder** to list everything beside it.
+- Click a folder name to fold it away. **Clear** only takes a folder out of the list. It never deletes files, and open tabs keep saving.
+
 ## How saving works
 
 - A new note becomes a file in your folder shortly after you start typing.

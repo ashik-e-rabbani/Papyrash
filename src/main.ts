@@ -316,10 +316,20 @@ async function addFolder(dir: FileSystemDirectoryHandle) {
   [...document.querySelectorAll<HTMLElement>('.fold')].find((n) => n.dataset.key === id)?.scrollIntoView({ block: 'nearest' });
 }
 
-/** Drops what is listed twice: the save folder as an extra folder, and single files whose folder is listed. */
+/** Drops what is listed twice, and single files whose folder is now listed. */
 async function tidyPlaces() {
-  for (const f of [...folders]) if (root && (await root.isSameEntry(f.dir))) folders = folders.filter((other) => other !== f);
-  for (const file of [...singles]) if (await homeOf(file)) singles = singles.filter((other) => other !== file);
+  const keep = async <T extends { dir: FileSystemHandle }>(list: T[], first: FileSystemHandle[]) => {
+    const out: T[] = [];
+    for (const item of list) {
+      const same = await Promise.all([...first, ...out.map((o) => o.dir)].map((h) => h.isSameEntry(item.dir)));
+      if (!same.includes(true)) out.push(item);
+    }
+    return out;
+  };
+  folders = await keep(folders, root ? [root] : []);
+  const loose = [];
+  for (const file of singles) if (!(await homeOf(file))) loose.push({ dir: file });
+  singles = (await keep(loose, [])).map((item) => item.dir);
   await keepPlaces();
 }
 
@@ -331,6 +341,22 @@ async function listSingle(file: FileSystemFileHandle) {
   await keepPlaces();
   void renderTree();
   toast(`${file.name} is listed under Single files.`, ['Add its folder', () => void openFolder(file)]);
+}
+
+/** Takes a group out of the left bar. Nothing on disk changes, and open tabs keep saving. */
+async function clearGroup({ id, name }: Group) {
+  const before = { folders, singles };
+  if (id === 'singles') singles = [];
+  else folders = folders.filter((f) => f.id !== id);
+  await keepPlaces();
+  void renderTree();
+  view.focus();
+  toast(`${name} was removed from the list. The files are still on your computer.`, ['Undo', () => {
+    // Anything opened since then stays. tidyPlaces drops what is now listed twice.
+    folders = [...before.folders, ...folders.filter((f) => !before.folders.includes(f))];
+    singles = [...before.singles, ...singles.filter((f) => !before.singles.includes(f))];
+    void tidyPlaces().then(renderTree);
+  }]);
 }
 
 async function allowFolder(dir: FileSystemDirectoryHandle) {
@@ -783,7 +809,8 @@ function toggleFold(id: string) {
   void renderTree();
 }
 
-function groupHead({ id, name }: Group): HTMLElement {
+function groupHead(group: Group): HTMLElement {
+  const { id, name } = group;
   const fold = el('button', { className: 'fold', textContent: name, title: name });
   fold.dataset.key = id;
   fold.setAttribute('aria-expanded', String(!folded.has(id)));
@@ -792,6 +819,11 @@ function groupHead({ id, name }: Group): HTMLElement {
   if (id === 'default') {
     head.classList.add('default');
     head.append(el('span', { className: 'note', textContent: 'Default' }));
+  } else {
+    const clear = el('button', { className: 'clear', textContent: 'Clear', title: 'Remove from this list. The files stay on your computer.' });
+    clear.setAttribute('aria-label', `Remove ${name} from the list`);
+    clear.addEventListener('click', () => void clearGroup(group));
+    head.append(clear);
   }
   return head;
 }
