@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 
 // Writes a service worker that stores the whole app on first visit, so the
@@ -13,6 +13,7 @@ function offline(): Plugin {
       const urls = ['/', ...files];
       const hash = createHash('sha256');
       for (const item of Object.values(bundle)) hash.update(item.type === 'chunk' ? item.code : item.source);
+      for (const f of readdirSync('public').sort()) hash.update(readFileSync(`public/${f}`));
       const version = hash.digest('hex').slice(0, 12);
       this.emitFile({
         type: 'asset',
