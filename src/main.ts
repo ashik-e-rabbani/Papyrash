@@ -446,9 +446,13 @@ async function syncFromDisk(tab: Tab) {
   if (!tab.handle) return;
   await inOrder(async () => {
     try {
-      if ((await tab.handle!.queryPermission({ mode: 'read' })) !== 'granted') return;
+      if (!(await canRead(tab.handle!))) {
+        // After a restart the browser may lock files again. Say so now, not after the next edit.
+        tab.problem ??= 'permission';
+        return;
+      }
       const file = await tab.handle!.getFile();
-      if (tab.problem === 'missing') tab.problem = null;
+      if (tab.problem === 'missing' || (tab.problem === 'permission' && !isDirty(tab))) tab.problem = null;
       if (file.lastModified === tab.mtime && tab.saved) return;
       const disk = await readFile(tab.handle!);
       if (disk.text === textOf(tab)) {
@@ -491,6 +495,8 @@ function validName(name: string): boolean {
 }
 
 async function rename(tab: Tab) {
+  // Its folder may have been added to the left bar since the file was opened.
+  if (tab.handle) tab.dir ??= await parentOf(tab.handle);
   if (tab.handle && !tab.dir) return saveAs(tab);
   const name = await askName(tab.handle ? 'Rename file' : 'Name this note', tab.name);
   view.focus();
@@ -529,7 +535,7 @@ async function rename(tab: Tab) {
 
 async function saveAs(tab: Tab) {
   try {
-    const handle = await showSaveFilePicker({ suggestedName: tab.name, ...(root ? { startIn: root } : {}) });
+    const handle = await showSaveFilePicker({ suggestedName: tab.name, ...(tab.handle ?? root ? { startIn: (tab.handle ?? root)! } : {}) });
     for (const other of tabs) {
       if (other !== tab && other.handle && (await other.handle.isSameEntry(handle))) {
         return toast(`${handle.name} is open in another tab. Close it first.`);
@@ -803,7 +809,7 @@ function renderBanner() {
     show(`Your browser needs your permission to use the folder "${root.name}" again. Until then, your text is kept in the browser.`,
       ['Allow access', () => void reconnect()], ['Choose another folder', () => void pickFolder().then(renderAll)]);
   } else if (tab.problem === 'permission') {
-    show(`Your browser needs your permission to save ${tab.name}.`, ['Allow saving', () => void reconnect()]);
+    show(`Your browser needs your permission to open and save ${tab.name} where it is.`, ['Allow access', () => void reconnect()]);
   } else bar.hidden = true;
 }
 
