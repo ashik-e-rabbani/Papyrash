@@ -33,6 +33,10 @@ The ⋮ menu beside each file also has save as another type, rename and delete.
 - A file opened on its own is listed under "Single files". Choose **Add its folder** to list everything beside it.
 - Click a folder name to fold it away. **Clear** only takes a folder out of the list. It never deletes files, and open tabs keep saving.
 
+## Copying
+
+The copy button at the bottom copies the whole file. When some text is selected, it copies only that text.
+
 ## How saving works
 
 - A new note becomes a file in your folder shortly after you start typing.
