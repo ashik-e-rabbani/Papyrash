@@ -759,6 +759,23 @@ function renderPosition() {
   const line = doc.lineAt(selection.main.head);
   const chosen = selection.ranges.reduce((n, r) => n + r.to - r.from, 0);
   $('s-pos').textContent = `Line ${line.number}, column ${selection.main.head - line.from + 1}${chosen ? ` (${chosen} selected)` : ''}`;
+  $('s-copy-label').textContent = chosen ? 'Copy selection' : 'Copy file';
+  $('s-copy').title = chosen ? 'Copy the selected text' : 'Copy all the text in this file';
+}
+
+/** Copies the selected text, or the whole file when nothing is selected. */
+async function copyText() {
+  const { state } = view;
+  const chosen = state.selection.ranges.filter((r) => !r.empty).map((r) => state.sliceDoc(r.from, r.to));
+  const text = chosen.length ? chosen.join('\n') : textOf(active);
+  view.focus();
+  if (!text) return toast('There is nothing to copy yet.');
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(chosen.length ? 'The selected text is copied.' : `All the text in ${active.name} is copied.`);
+  } catch {
+    toast('The browser did not allow copying. Try again.');
+  }
 }
 
 let wordTimer = 0;
@@ -1193,6 +1210,7 @@ async function start() {
   $('new-file').addEventListener('click', newFileMenu);
   $('open').addEventListener('click', openChoices);
   $('s-zoom').addEventListener('click', resetSize);
+  $('s-copy').addEventListener('click', () => void copyText());
   $('s-hacker').addEventListener('click', () => setHacker(!settings.hacker));
   $('s-full').addEventListener('click', () => setFull(!full));
   $('s-edit').addEventListener('click', () => setReading(active, false));
