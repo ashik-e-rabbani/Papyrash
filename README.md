@@ -1,24 +1,42 @@
 # Papyrash
 
-Open source writing tool. It saves straight to a folder on your computer, and runs in Chrome, Edge and other Chromium browsers.
+A quiet, open source writing app that saves straight to ordinary files on your own device. No account, no cloud.
 
-## Install it
+![Papyrash on a computer and a phone](docs/papyrash-beta.png)
 
-1. Open https://ashik-e-rabbani.github.io/Papyrash/ in Chrome or Edge on a computer.
+**This is a beta.** It works, and it is still changing. Keep a copy of writing you cannot lose.
+
+## Get Papyrash
+
+| Where | How |
+| --- | --- |
+| **Web**, on Windows, Mac, Linux and ChromeOS | Open https://ashik-e-rabbani.github.io/Papyrash/ and install it from the browser |
+| **Mac app** | Download the `.dmg` from [Releases](https://github.com/ashik-e-rabbani/Papyrash/releases) |
+| **Windows app** | Download the `.exe` from [Releases](https://github.com/ashik-e-rabbani/Papyrash/releases) |
+| **Android app** | Download the `.apk` from [Releases](https://github.com/ashik-e-rabbani/Papyrash/releases) |
+| **Linux and iPhone apps** | [Build them yourself](#build-it-yourself) |
+
+### Web
+
+The web version is an installable web app (PWA). It needs a browser that can install web apps and save to your folders, which means Chrome, Edge or another Chromium browser.
+
+1. Open https://ashik-e-rabbani.github.io/Papyrash/.
 2. Click **Install app**, or the install icon at the right of the address bar.
 3. Choose the folder where your writing should be saved.
 
-After that it opens like any other app and works without internet. Your writing never leaves your computer.
+After that it opens like any other app and works without internet. Safari and Firefox do not let web pages save to a folder, so Papyrash does not run there.
 
-## Run it from the code
+### Mac
 
-You need [Node.js](https://nodejs.org) 20.19 or newer.
+Works on Apple and Intel Macs with macOS 13.3 or newer. Open the `.dmg` and drag Papyrash to Applications. The beta is not registered with Apple, so the Mac blocks it the first time: try to open it once, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
 
-    npm install
-    npm run build
-    npm start
+### Windows
 
-This opens http://localhost:4747. Opening `index.html` directly does not work, because browsers block apps like this outside a web address. The version at localhost keeps its own settings and open tabs, separate from the installed one above.
+Open the `.exe` from Releases and follow the steps. The beta is not signed, so Windows may show a blue warning: click **More info**, then **Run anyway**.
+
+### Android
+
+Open the `.apk` on your phone and allow the install when Android asks. Notes live in the app's own folder, so **removing the app also removes its notes**. During the beta a new version may only install after you remove the old one, so copy your notes somewhere else first. Opening files from other places is not possible yet.
 
 ## Notes with formatting and images
 
@@ -44,6 +62,12 @@ The ⋮ menu beside each file also has save as another type, rename and delete.
 - A file opened on its own is listed under "Single files". Choose **Add its folder** to list everything beside it.
 - Click a folder name to fold it away. **Clear** only takes a folder out of the list. It never deletes files, and open tabs keep saving.
 
+## The apps
+
+The Mac, Windows, Linux and Android apps look and work like the web version. They can only reach files and folders you choose in a system window or open with Papyrash, and keep their own settings and open tabs.
+
+To open your text files with Papyrash on a computer, choose **Settings > Default text editor > Make default**. On Windows this opens the system's own settings, because Windows only lets you choose there. Web pages and code keep the app they have.
+
 ## Copying
 
 The copy button at the bottom copies the whole file. When some text is selected, it copies only that text.
@@ -55,15 +79,69 @@ The copy button at the bottom copies the whole file. When some text is selected,
 - If another app changes a file while you have unsaved changes, Papyrash asks which version to keep.
 - Files that are not UTF-8 text, or are over 30 MB (500 MB for `.ash` notes), are not opened, so they cannot be damaged.
 
+## Build it yourself
+
+Everything comes from the same code. You always need [Node.js](https://nodejs.org) 20.19 or newer. Start with this:
+
+    git clone https://github.com/ashik-e-rabbani/Papyrash.git
+    cd Papyrash
+    npm install
+
+### Web
+
+    npm run build
+    npm start
+
+This opens http://localhost:4747. Opening `index.html` directly does not work, because browsers block apps like this outside a web address. The version at localhost keeps its own settings and open tabs, separate from the installed one.
+
+### Mac, Windows and Linux
+
+These are made with [Tauri](https://tauri.app). Install [Rust](https://rustup.rs) and what your system needs:
+
+- **Mac:** the Xcode command line tools, with `xcode-select --install`.
+- **Windows:** [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**.
+- **Linux (Debian, Ubuntu):** `sudo apt install build-essential libwebkit2gtk-4.1-dev librsvg2-dev`. For others, see the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+Then run the line for your system:
+
+| System | Command | Result, in `src-tauri/target/release/bundle` |
+| --- | --- | --- |
+| Mac | `npm run app:build -- --bundles dmg` | `dmg/Papyrash_….dmg` |
+| Windows | `npm run app:build -- --bundles nsis` | `nsis/Papyrash_…-setup.exe` |
+| Linux | `npm run app:build -- --bundles deb` | `deb/Papyrash_….deb` |
+
+The first build takes several minutes. `npm run app` opens the app without an installer and follows your changes.
+
+### Android
+
+Install [Android Studio](https://developer.android.com/studio), open **More Actions > SDK Manager > SDK Tools** and add **NDK (Side by side)** and **Android SDK Command-line Tools**. You also need [Rust](https://rustup.rs). Then on a Mac:
+
+    export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+    export ANDROID_HOME="$HOME/Library/Android/sdk"
+    export NDK_HOME="$ANDROID_HOME/ndk/$(ls -1 "$ANDROID_HOME/ndk" | tail -1)"
+    rustup target add aarch64-linux-android
+    npm run android:build
+
+On Windows and Linux only the three folders differ.
+
+This makes `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`, a test version to copy to a phone and open there. With a phone connected by cable and USB debugging on, `npm run android` opens the app on it and follows your changes.
+
+### iPhone
+
+There is no iPhone download yet. Building it needs a Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835) and [Rust](https://rustup.rs).
+
+    rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+    npm run tauri ios init    # once, makes src-tauri/gen/apple
+    npm run ios               # opens the app in a simulator
+
+For a real iPhone, open `src-tauri/gen/apple` in Xcode once and choose your Apple account under **Signing & Capabilities**.
+
 ## Change the code
 
-    npm install
-    npm run dev      # live preview
+    npm run dev      # live preview in the browser
     npm run build    # rebuilds dist, which npm start serves and git leaves out
 
 After a rebuild, run `npm start`, open the app once so it can fetch the update, then close it fully and open it again.
-
-Every push to `main` is built and published to GitHub Pages by `.github/workflows/pages.yml`. Installed copies fetch the new version the next time they open online, and use it after a full close and reopen.
 
 | File | What it does |
 | --- | --- |
@@ -73,46 +151,13 @@ Every push to `main` is built and published to GitHub Pages by `.github/workflow
 | `src/db.ts` | Browser storage for settings and backup copies |
 | `src/ui.ts`, `src/style.css` | Dialogs and appearance |
 | `serve.mjs` | Small local server |
-| `src/app.ts` | File access for the installable apps |
-| `src-tauri` | The small Rust part of those apps |
+| `src/app.ts` | File access for the apps, with the same file handles Chromium gives the web version |
+| `src-tauri` | The small Rust part of the apps |
 
-## Apps for Mac, Windows and Linux
+### What GitHub does
 
-The same code also becomes a normal app with [Tauri](https://tauri.app). Everything you see is shared with the web version. Only file access differs: `src/app.ts` gives the apps the same file handles that Chromium gives the web version.
-
-You need [Rust](https://rustup.rs) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system. On a Mac those are the Xcode command line tools.
-
-    npm install
-    npm run app          # opens the app, and follows your changes
-    npm run app:build    # makes an installer in src-tauri/target/release/bundle
-
-The app can only reach files and folders you choose in a system window or open with Papyrash. It keeps its own settings and open tabs, separate from the web version.
-
-To open your text files with Papyrash, choose **Settings > Default text editor > Make default**. On Windows this opens the system's own settings, because Windows only lets you choose there. Web pages and code keep the app they have.
-
-GitHub builds all the apps when a branch such as `release/0.4.0` is pushed. They are on the run's page under **Actions > Apps**, and are not signed yet, so your system warns about them the first time.
-
-## Apps for Android and iPhone
-
-These come from the same code too, and are still early. Notes live in the app's own folder, so **removing the app also removes its notes**. Opening files from other places is not possible yet.
-
-**Android.** Install [Android Studio](https://developer.android.com/studio), open **More Actions > SDK Manager > SDK Tools** and add **NDK (Side by side)** and **Android SDK Command-line Tools**. Then on a Mac:
-
-    export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-    export ANDROID_HOME="$HOME/Library/Android/sdk"
-    export NDK_HOME="$ANDROID_HOME/ndk/$(ls -1 "$ANDROID_HOME/ndk" | tail -1)"
-    rustup target add aarch64-linux-android
-    npm run android:build
-
-This makes `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`, a test version to copy to a phone and open there. With a phone connected by cable and USB debugging on, `npm run android` opens the app on it and follows your changes.
-
-**iPhone.** This needs a Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835).
-
-    rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-    npm run tauri ios init    # once, makes src-tauri/gen/apple
-    npm run ios               # opens the app in a simulator
-
-For a real iPhone, open `src-tauri/gen/apple` in Xcode once and choose your Apple account under **Signing & Capabilities**.
+- Every push to `main` publishes the web version. Installed copies fetch it the next time they open online, and use it after a full close and reopen.
+- Every push to a branch such as `release/0.4.0` builds all the apps. They are on the run's page under **Actions > Apps**.
 
 ## Help out
 
