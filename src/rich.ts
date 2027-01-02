@@ -1,0 +1,195 @@
+// Formatting for .ash notes. The editor holds plain text, and the formatting is
+// kept beside it as positions, so search, undo and word count see only the words.
+import { invertedEffects } from '@codemirror/commands';
+import {
+  type ChangeDesc, type ChangeSet, EditorState, type Extension, MapMode, StateEffect, StateField, type Text,
+} from '@codemirror/state';
+import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
+import { pictureUrl } from './pictures';
+
+export const STYLES = ['b', 'i', 'u', 's'] as const;
+export type Style = (typeof STYLES)[number];
+export type Level = 1 | 2 | 3;
+type Span = readonly [from: number, to: number];
+
+/** `id` names the image data, see pictures.ts. The text holds one PICTURE character at `at`. */
+export interface Picture { readonly at: number; readonly id: string; readonly w: number; readonly h: number }
+
+export interface Rich {
+  readonly spans: Readonly<Record<Style, readonly Span[]>>;
+  /** Start of each heading line. */
+  readonly heads: readonly (readonly [at: number, level: Level])[];
+  readonly pictures: readonly Picture[];
+}
+
+export const PICTURE = '\uFFFC';
+export const PLAIN: Rich = { spans: { b: [], i: [], u: [], s: [] }, heads: [], pictures: [] };
+export const withoutPictures = (text: string) => text.replaceAll(PICTURE, '');
+
+// ---------- Spans ----------
+
+/** Sorted, without overlaps or empty spans. */
+function tidy(list: readonly Span[]): Span[] {
+  const out: [number, number][] = [];
+  for (const [from, to] of [...list].filter(([f, t]) => t > f).sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
+const cut = (list: readonly Span[], from: number, to: number): Span[] =>
+  list.flatMap(([f, t]): Span[] => (t <= from || f >= to ? [[f, t]] : [[f, Math.min(t, from)], [Math.max(f, to), t]])).filter(([f, t]) => t > f);
+
+const eachStyle = <T>(run: (style: Style) => T): Record<Style, T> => ({ b: run('b'), i: run('i'), u: run('u'), s: run('s') });
+
+/**
+ * One fixed form for the same look: spans stop at line ends, and nothing points outside the text.
+ * Files and comparisons use this.
+ */
+export function clean(rich: Rich, doc: Text): Rich {
+  const byLine = (list: readonly Span[]) => tidy(list).flatMap(([from, to]) => {
+    const out: Span[] = [];
+    const end = Math.min(to, doc.length);
+    for (let at = from; at < end;) {
+      const line = doc.lineAt(at);
+      if (Math.min(line.to, end) > at) out.push([at, Math.min(line.to, end)]);
+      at = line.to + 1;
+    }
+    return out;
+  });
+  return {
+    spans: eachStyle((style) => byLine(rich.spans[style])),
+    heads: rich.heads.filter(([at]) => at <= doc.length && doc.lineAt(at).from === at),
+    pictures: rich.pictures.filter(({ at }) => doc.sliceString(at, at + 1) === PICTURE),
+  };
+}
+
+export const isPlain = (rich: Rich | undefined) =>
+  !rich || (!rich.heads.length && !rich.pictures.length && STYLES.every((s) => !rich.spans[s].length));
+
+export function sameLook(a: Rich | undefined, b: Rich | undefined, doc: Text): boolean {
+  if (a === b || (isPlain(a) && isPlain(b))) return true;
+  return JSON.stringify(clean(a ?? PLAIN, doc)) === JSON.stringify(clean(b ?? PLAIN, doc));
+}
+
+/** Text typed at the end of a span joins it. Text typed just before a span does not. */
+function mapRich(rich: Rich, changes: ChangeDesc): Rich {
+  if (isPlain(rich)) return rich;
+  return {
+    spans: eachStyle((style) => tidy(rich.spans[style].map(([f, t]) => [changes.mapPos(f, 1), changes.mapPos(t, 1)]))),
+    heads: rich.heads.map(([at, level]) => [changes.mapPos(at, -1), level]),
+    pictures: rich.pictures.flatMap((p) => {
+      const at = changes.mapPos(p.at, 1, MapMode.TrackAfter);
+      return at === null ? [] : [{ ...p, at }];
+    }),
+  };
+}
+
+/** Like mapRich, and keeps a heading on its own text when lines are added above or joined. */
+function follow(rich: Rich, changes: ChangeSet, doc: Text): Rich {
+  const moved = new Map<number, number>();
+  changes.iterChanges((fromA, toA, _fromB, toB, inserted) => {
+    if (fromA === toA && inserted.lines > 1) moved.set(fromA, toB - inserted.line(inserted.lines).length);
+  }, true);
+  const heads = new Map<number, Level>();
+  for (const [at, level] of rich.heads) {
+    const to = moved.get(at) ?? changes.mapPos(at, -1);
+    if (doc.lineAt(to).from === to && !heads.has(to)) heads.set(to, level);
+  }
+  return { ...mapRich(rich, changes), heads: [...heads] };
+}
+
+// ---------- Editor state ----------
+
+export const setRich = StateEffect.define<Rich>({ map: mapRich });
+/** Styles for the next typed text, chosen with nothing selected. */
+const setNext = StateEffect.define<readonly Style[]>();
+
+const nextStyles = StateField.define<readonly Style[] | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setNext)) return e.value;
+    return tr.docChanged || tr.selection ? null : value;
+  },
+});
+
+const richField = StateField.define<Rich>({
+  create: () => PLAIN,
+  update(value, tr) {
+    let rich = value;
+    if (tr.docChanged) {
+      rich = follow(value, tr.changes, tr.newDoc);
+      const next = tr.startState.field(nextStyles);
+      if (next) tr.changes.iterChangedRanges((_a, _b, from, to) => {
+        const before = rich;
+        rich = { ...before, spans: eachStyle((s) => (next.includes(s) ? tidy([...before.spans[s], [from, to]]) : cut(before.spans[s], from, to))) };
+      });
+    }
+    for (const e of tr.effects) if (e.is(setRich)) rich = e.value;
+    return rich;
+  },
+  provide: (field) => EditorView.decorations.from(field, (rich) => (view) => decorate(rich, view.state.doc)),
+});
+
+export const richOf = (state: EditorState): Rich | undefined => state.field(richField, false);
+
+/** Undo puts back formatting that plain position mapping cannot, such as on deleted text. */
+const undoFormatting = invertedEffects.of((tr) => {
+  const before = tr.startState.field(richField);
+  let deletes = false;
+  tr.changes.iterChangedRanges((from, to) => (deletes ||= to > from));
+  const set = tr.effects.some((e) => e.is(setRich)) || (tr.docChanged && tr.startState.field(nextStyles));
+  return set || (deletes && !isPlain(before)) ? [setRich.of(before)] : [];
+});
+
+/** Commands that copy or move whole lines would leave formatting and images behind, so they are refused. */
+const keepWhole = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || tr.effects.some((e) => e.is(setRich))) return tr;
+  if (tr.isUserEvent('move.line')) return [];
+  let stray = false;
+  tr.changes.iterChanges((_a, _b, _c, _d, text) => (stray ||= text.toString().includes(PICTURE)));
+  return stray ? [] : tr;
+});
+
+class PictureWidget extends WidgetType {
+  constructor(readonly picture: Picture) { super(); }
+  eq(other: PictureWidget) {
+    return other.picture.id === this.picture.id && other.picture.w === this.picture.w;
+  }
+  toDOM(view: EditorView) {
+    const url = pictureUrl(this.picture.id);
+    if (!url) {
+      const lost = document.createElement('span');
+      lost.className = 'picture-lost';
+      lost.textContent = 'Image not found';
+      return lost;
+    }
+    const img = document.createElement('img');
+    Object.assign(img, { className: 'picture', src: url, alt: 'Image', width: this.picture.w, height: this.picture.h, draggable: false });
+    img.addEventListener('load', () => view.requestMeasure());
+    return img;
+  }
+  ignoreEvent() { return false; }
+}
+
+const MARK = eachStyle((s) => Decoration.mark({ class: `rich-${s}` }));
+const HEAD = { 1: Decoration.line({ class: 'rich-h1' }), 2: Decoration.line({ class: 'rich-h2' }), 3: Decoration.line({ class: 'rich-h3' }) };
+
+function decorate(rich: Rich, doc: Text): DecorationSet {
+  if (isPlain(rich)) return Decoration.none;
+  const { spans, heads, pictures } = clean(rich, doc);
+  return Decoration.set([
+    ...STYLES.flatMap((s) => spans[s].map(([from, to]) => MARK[s].range(from, to))),
+    ...heads.map(([at, level]) => HEAD[level].range(at)),
+    ...pictures.map((p) => Decoration.replace({ widget: new PictureWidget(p) }).range(p.at, p.at + 1)),
+  ], true);
+}
+
+export const richText = (rich: Rich): Extension => [
+  richField.init(() => rich), nextStyles, undoFormatting, keepWhole,
+  EditorView.editorAttributes.of({ class: 'note' }),
+  EditorView.clipboardOutputFilter.of(withoutPictures),
+  EditorView.clipboardInputFilter.of(withoutPictures),
+];

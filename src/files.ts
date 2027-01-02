@@ -1,10 +1,18 @@
 // Everything that touches the disk lives here. To ship a desktop version later,
 // this is the file to replace.
 
+import { BadNote, isAsh, packNote, unpackNote } from './ash';
+import { PLAIN, type Rich } from './rich';
+
 export type Eol = 'lf' | 'crlf' | 'mixed';
 
-export interface Loaded {
+/** `rich` is the formatting, which only .ash notes have. */
+export interface Content {
   text: string;
+  rich?: Rich;
+}
+
+export interface Loaded extends Content {
   mtime: number;
   eol: Eol;
   bom: boolean;
@@ -13,6 +21,7 @@ export interface Loaded {
 export class UnsupportedFile extends Error {}
 
 const MAX_BYTES = 30 * 1024 * 1024;
+const MAX_NOTE_BYTES = 200 * 1024 * 1024;
 
 function detectEol(text: string): Eol {
   const crlf = text.split('\r\n').length - 1;
@@ -28,10 +37,21 @@ export const toEditor = (text: string, eol: Eol) => (eol === 'crlf' ? text.repla
 const toDisk = (text: string, eol: Eol, bom: boolean) =>
   (bom ? '\uFEFF' : '') + (eol === 'crlf' ? text.replaceAll('\n', '\r\n') : text);
 
+const bytesOf = async (file: Blob) => new Uint8Array(await file.arrayBuffer());
+
 export async function readFile(handle: FileSystemFileHandle): Promise<Loaded> {
   const file = await handle.getFile();
+  if (isAsh(file.name)) {
+    if (file.size > MAX_NOTE_BYTES) throw new UnsupportedFile(`${file.name} is larger than 200 MB.`);
+    const bytes = await bytesOf(file);
+    try {
+      return { ...(await unpackNote(bytes)), mtime: file.lastModified, eol: 'lf', bom: false };
+    } catch (e) {
+      throw new UnsupportedFile(`${file.name} ${e instanceof BadNote ? e.message : 'is damaged'}.`);
+    }
+  }
   if (file.size > MAX_BYTES) throw new UnsupportedFile(`${file.name} is larger than 30 MB.`);
-  const bytes = new Uint8Array(await file.arrayBuffer());
+  const bytes = await bytesOf(file);
   let raw: string;
   try {
     raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -46,10 +66,13 @@ export async function readFile(handle: FileSystemFileHandle): Promise<Loaded> {
 }
 
 /** Writes the file and returns its new modified time. Chromium swaps the file in only once the write is complete. */
-export async function writeFile(handle: FileSystemFileHandle, text: string, eol: Eol, bom: boolean): Promise<number> {
+export async function writeFile(handle: FileSystemFileHandle, content: Content, eol: Eol, bom: boolean): Promise<number> {
+  const data = isAsh(handle.name)
+    ? await packNote({ text: content.text, rich: content.rich ?? PLAIN }, async () => bytesOf(await handle.getFile()))
+    : toDisk(content.text, eol, bom);
   const out = await handle.createWritable();
   try {
-    await out.write(toDisk(text, eol, bom));
+    await out.write(data);
     await out.close();
   } catch (e) {
     await out.abort().catch(() => {});
