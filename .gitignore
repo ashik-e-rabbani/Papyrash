@@ -1,6 +1,8 @@
 node_modules/
 dist/
 .DS_Store
+Thumbs.db
+*.tsbuildinfo
 
 # Logs
 *.log
@@ -12,6 +14,29 @@ dist/
 *.pem
 *.key
 .npmrc
+
+# Signing keys for the apps. Anyone who has them can publish as you.
+*.keystore
+*.jks
+*.p8
+*.p12
+*.mobileprovision
+key.properties
+keystore.properties
+
+# Finished apps
+*.apk
+*.aab
+*.ipa
+*.dmg
+
+# Made by Xcode and Gradle
+.kotlin/
+xcuserdata/
+DerivedData/
+/src-tauri/gen/apple/build/
+/src-tauri/gen/apple/Externals/
+/src-tauri/gen/apple/Pods/
 
 # Editor folders
 .vscode/
