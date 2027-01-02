@@ -5,6 +5,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
 export const inApp = isTauri();
+/** Phone apps keep notes in their own folder, and cannot choose other places yet. */
+export const onPhone = inApp && /Android|iPhone|iPad/.test(navigator.userAgent);
 
 interface Stat { dir: boolean; size: number; mtime: number }
 type StartIn = { startIn?: unknown; suggestedName?: string };

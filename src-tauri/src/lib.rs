@@ -126,7 +126,10 @@ pub fn run() {
             take_opened, quit, set_full_screen, is_full_screen,
         ])
         .setup(|app| {
+            #[cfg(desktop)]
             app.manage(Access::load(app.path().app_config_dir()?.join("access.json")));
+            #[cfg(mobile)]
+            app.manage(Access::only(&app.path().document_dir()?)?);
             #[cfg(any(windows, target_os = "linux"))]
             open_later(app.handle(), std::env::args_os().skip(1).filter_map(|a| std::path::absolute(a).ok()));
             Ok(())

@@ -141,9 +141,7 @@ pub fn create(access: State<Access>, path: PathBuf, dir: bool) -> Answer<()> {
 
 #[tauri::command(async)]
 pub fn remove_file(access: State<Access>, path: PathBuf) -> Answer<()> {
-    // Not the real path: a link is removed itself, never the file it points to.
-    access.check(&path)?;
-    Ok(fs::remove_file(path)?)
+    Ok(access.remove(&path)?)
 }
 
 // ---------- System windows ----------
@@ -194,26 +192,20 @@ mod pick {
 /// Phones keep each app's files in its own folder, which the Files app can show. Choosing other places comes later.
 #[cfg(mobile)]
 mod pick {
-    use super::*;
-    use tauri::{AppHandle, Manager};
+    use std::path::PathBuf;
 
-    #[tauri::command(async)]
-    pub fn pick_folder(app: AppHandle, access: State<Access>, near: Option<PathBuf>) -> Answer<Option<PathBuf>> {
-        let _ = near;
-        let dir = app.path().document_dir().map_err(|e| Failure { name: "UnknownError", message: e.to_string() })?;
-        fs::create_dir_all(&dir)?;
-        Ok(Some(access.allow(&dir)?))
+    #[tauri::command]
+    pub fn pick_folder() -> &'static str {
+        crate::access::NOTES
     }
 
-    #[tauri::command(async)]
-    pub fn pick_files(near: Option<PathBuf>) -> Vec<PathBuf> {
-        let _ = near;
+    #[tauri::command]
+    pub fn pick_files() -> Vec<PathBuf> {
         Vec::new()
     }
 
-    #[tauri::command(async)]
-    pub fn pick_save(near: Option<PathBuf>, name: String) -> Option<PathBuf> {
-        let _ = (near, name);
+    #[tauri::command]
+    pub fn pick_save() -> Option<PathBuf> {
         None
     }
 }

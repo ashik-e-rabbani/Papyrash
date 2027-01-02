@@ -1,7 +1,7 @@
 import type { EditorState } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { author, version, versionName } from '../package.json';
-import { fullPath, inApp, isFullScreen, onClosing, onOpened, setFullScreen } from './app';
+import { fullPath, inApp, isFullScreen, onClosing, onOpened, onPhone, setFullScreen } from './app';
 import { isAsh, toClipboard } from './ash';
 import { dbAll, dbDel, dbGet, dbSet } from './db';
 import { createState, describe, languageEffect, type Reading, viewEffects, type ViewSettings } from './editor';
@@ -290,8 +290,15 @@ async function openPicker() {
   }
 }
 
-const newFileMenu = () => openMenu($('new-file'), FILE_TYPES.map(([ext, label]) => ({ label: `${label} (.${ext})`, run: () => newTab(ext) })));
-const openChoices = () => openMenu($('open'), [
+const newFileMenu = () => openMenu($('new-file'), FILE_TYPES.map(([ext, label]) => ({
+  label: `${label} (.${ext})`,
+  run: () => {
+    if (onPhone) toggleFiles();
+    newTab(ext);
+  },
+})));
+const PHONE = 'On a phone, Papyrash keeps its notes in its own folder for now.';
+const openChoices = () => onPhone ? toast(PHONE) : openMenu($('open'), [
   { label: 'Open file…', run: () => void openPicker() },
   { label: 'Open folder…', run: () => void openFolder() },
 ]);
@@ -581,6 +588,7 @@ async function rename(tab: Tab) {
 }
 
 async function saveAs(tab: Tab) {
+  if (onPhone) return toast(PHONE);
   try {
     const handle = await showSaveFilePicker({ suggestedName: tab.name, ...(tab.handle ?? root ? { startIn: (tab.handle ?? root)! } : {}) });
     for (const other of tabs) {
@@ -999,6 +1007,7 @@ function fileRow(file: FileSystemFileHandle, dir: FileSystemDirectoryHandle | nu
   row.style.setProperty('--depth', String(depth));
   rowFiles.set(row, file);
   row.addEventListener('click', async () => {
+    if (onPhone) toggleFiles(); // The list covers the text there.
     if (dir || (await askRead(file))) await openHandle(file, dir);
   });
   const more = el('button', { className: 'more', textContent: '⋮', title: 'More' });
@@ -1395,6 +1404,7 @@ function welcome(text?: string, button?: string, run?: () => Promise<boolean>) {
 }
 
 async function boot() {
+  if (onPhone) Object.assign(settings, { files: false, minimap: false, lineNumbers: false }); // There is little room.
   Object.assign(settings, await dbGet<Partial<Settings>>('kv', 'settings'));
   folded = new Set(await dbGet<string[]>('kv', 'folded'));
   folders = (await dbGet<typeof folders>('kv', 'folders')) ?? [];
@@ -1406,6 +1416,7 @@ async function boot() {
     return welcome('Papyrash saves straight to a folder on your computer, which this browser does not support. Open it in Chrome, Edge or another Chromium browser.');
   }
   root = (await dbGet<FileSystemDirectoryHandle>('kv', 'root')) ?? null;
+  if (!root && onPhone) await pickFolder(); // There is only one, so there is nothing to ask.
   if (!root) return welcome(undefined, undefined, pickFolder);
   rootReady = await canWrite(root);
   await start();

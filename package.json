@@ -11,8 +11,12 @@
     "start": "node serve.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "tauri": "tauri",
     "app": "tauri dev",
-    "app:build": "tauri build"
+    "app:build": "tauri build",
+    "android": "tauri android dev",
+    "android:build": "tauri android build --debug --apk --target aarch64",
+    "ios": "tauri ios dev"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

@@ -37,7 +37,9 @@ button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 #app {
-  height: 100%; display: grid;
+  height: 100%; display: grid; box-sizing: border-box; background: var(--chrome);
+  /* Keeps clear of the clock, camera and home bar on phones. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   grid-template: "tabs tabs" 38px "files main" minmax(0, 1fr) "status status" 26px / auto minmax(0, 1fr);
 }
 #tabbar { grid-area: tabs; display: flex; align-items: stretch; background: var(--chrome); }
@@ -213,3 +215,19 @@ dialog .about strong { color: var(--ink); }
 @media (max-width: 980px) { #s-copy-label, #s-lang, #s-words { display: none; } }
 @media (max-width: 760px) { #s-pos { display: none; } #status { gap: 12px; } }
 @media (max-width: 560px) { #files { width: 150px; } #s-hacker { font-size: 0; gap: 0; } #status { gap: 10px; } }
+/* Phones: bigger targets for fingers, and the file list covers the text while it is open. */
+@media (max-width: 560px) and (pointer: coarse) {
+  #app { grid-template: "tabs tabs" 46px "main main" minmax(0, 1fr) "status status" 42px / auto minmax(0, 1fr); }
+  #files { grid-area: main; width: auto; z-index: 3; font-size: 16px; }
+  #files-head button, .row { min-height: 44px; }
+  .fold, .group-head .clear { min-height: 40px; font-size: 15px; }
+  .more { width: 48px; font-size: 20px; }
+  .icon, #status button { min-width: 42px; }
+  #status { gap: 2px; }
+  .tab .close { width: 36px; height: 36px; margin: 0; }
+  #format { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  #format button { min-width: 42px; height: 38px; flex: none; }
+  #menu button { min-height: 42px; }
+  dialog :is(input, select) { font-size: 16px; } /* Safari zooms in on anything smaller. */
+  .cm-editor.note .cm-line { padding: 0 18px; }
+}

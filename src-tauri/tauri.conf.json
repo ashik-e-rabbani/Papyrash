@@ -37,6 +37,7 @@
         "name": "Text file", "mimeType": "text/plain", "role": "Editor", "rank": "Alternate"
       }
     ],
-    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "13.3" }
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "13.3" },
+    "iOS": { "minimumSystemVersion": "16.4" }
   }
 }

@@ -26,6 +26,9 @@ tauri-plugin-dialog = "2.9"
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2.5"
 
+[profile.dev]
+debug = "line-tables-only" # Full details make the test app for phones very large.
+
 [profile.release]
 codegen-units = 1
 lto = true
