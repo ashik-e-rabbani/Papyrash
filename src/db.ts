@@ -1,6 +1,8 @@
 // Small IndexedDB wrapper. It remembers settings, the save folder and the text
 // of open tabs, so nothing typed is lost if a file cannot be written yet.
 
+import { revive } from './app';
+
 const STORES = ['kv', 'tabs', 'pictures'] as const;
 type Store = (typeof STORES)[number];
 
@@ -26,8 +28,8 @@ async function run<T>(store: Store, mode: IDBTransactionMode, fn: (s: IDBObjectS
   });
 }
 
-export const dbGet = <T>(store: Store, key: string) => run<T | undefined>(store, 'readonly', (s) => s.get(key));
-export const dbAll = <T>(store: Store) => run<T[]>(store, 'readonly', (s) => s.getAll());
+export const dbGet = <T>(store: Store, key: string) => run<T | undefined>(store, 'readonly', (s) => s.get(key)).then(revive);
+export const dbAll = <T>(store: Store) => run<T[]>(store, 'readonly', (s) => s.getAll()).then(revive);
 export const dbKeys = (store: Store) => run(store, 'readonly', (s) => s.getAllKeys()) as Promise<string[]>;
 export const dbSet = (store: Store, key: string, value: unknown) => run(store, 'readwrite', (s) => s.put(value, key));
 export const dbDel = (store: Store, key: string) => run(store, 'readwrite', (s) => s.delete(key));

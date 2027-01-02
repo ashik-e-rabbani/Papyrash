@@ -1,6 +1,7 @@
 import type { EditorState } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { author, version, versionName } from '../package.json';
+import { fullPath, inApp, isFullScreen, onClosing, onOpened, setFullScreen } from './app';
 import { isAsh, toClipboard } from './ash';
 import { dbAll, dbDel, dbGet, dbSet } from './db';
 import { createState, describe, languageEffect, type Reading, viewEffects, type ViewSettings } from './editor';
@@ -125,7 +126,7 @@ function toStored(tab: Tab): StoredTab {
 const keepDraft = (tab: Tab) => {
   clearTimeout(tab.draftTimer);
   tab.draftTimer = 0;
-  return dbSet('tabs', tab.id, toStored(tab)).catch(() => toast('Your browser refused to store a backup copy. Check free disk space.'));
+  return dbSet('tabs', tab.id, toStored(tab)).catch(() => toast('No backup copy could be stored. Check free disk space.'));
 };
 const keepSession = () => dbSet('kv', 'session', { order: tabs.map((t) => t.id), active: active?.id });
 const keepSettings = () => dbSet('kv', 'settings', { ...settings });
@@ -313,6 +314,8 @@ async function parentOf(handle: FileSystemFileHandle): Promise<FileSystemDirecto
 
 /** The browser never tells the full path, only the way from a folder in the left bar. */
 async function pathOf(handle: FileSystemFileHandle): Promise<string> {
+  const path = fullPath(handle);
+  if (path) return path;
   const home = await homeOf(handle);
   if (!home) return `${handle.name}\nThe browser does not tell which folder this file is in. Add its folder to see it.`;
   return [home.name, ...(await home.resolve(handle))!].join('/');
@@ -726,12 +729,12 @@ async function pickFolder(): Promise<boolean> {
 
 async function reconnect() {
   if (root && !rootReady) {
-    if (!(await askWrite(root))) return toast('The folder is still locked. Your text is kept in the browser.');
+    if (!(await askWrite(root))) return toast('The folder is still locked. Your text is kept as a backup copy.');
     rootReady = true;
   }
   if (active.problem === 'permission' && active.handle) {
     // Asking for the whole folder saves a question for every other file in it.
-    if (!(await askWrite((await homeOf(active.handle)) ?? active.handle))) return toast('The file is still locked. Your text is kept in the browser.');
+    if (!(await askWrite((await homeOf(active.handle)) ?? active.handle))) return toast('The file is still locked. Your text is kept as a backup copy.');
     active.problem = null;
   }
   void renderTree();
@@ -867,7 +870,7 @@ async function copyText() {
     } else await navigator.clipboard.writeText(text);
     toast(chosen.length ? 'The selected text is copied.' : `All the text in ${active.name} is copied.`);
   } catch {
-    toast('The browser did not allow copying. Try again.');
+    toast('Copying was not allowed. Try again.');
   }
 }
 
@@ -912,10 +915,10 @@ function renderBanner() {
       void save(tab);
     }], ['Save as…', () => void saveAs(tab)]);
   } else if (root && !rootReady) {
-    show(`Your browser needs your permission to use the folder "${root.name}" again. Until then, your text is kept in the browser.`,
+    show(`Papyrash needs your permission to use the folder "${root.name}" again. Until then, your text is kept as a backup copy.`,
       ['Allow access', () => void reconnect()], ['Choose another folder', () => void pickFolder().then(renderAll)]);
   } else if (tab.problem === 'permission') {
-    show(`Your browser needs your permission to open and save ${tab.name} where it is.`, ['Allow access', () => void reconnect()]);
+    show(`Papyrash needs your permission to open and save ${tab.name} where it is.`, ['Allow access', () => void reconnect()]);
   } else bar.hidden = true;
 }
 
@@ -970,7 +973,7 @@ async function folderRows(dir: FileSystemDirectoryHandle, parent: string, path: 
   const rows: HTMLElement[] = [];
   for (const entry of await listDir(dir)) {
     const key = `${parent}/${entry.name}`;
-    const title = `${path}/${entry.name}`;
+    const title = fullPath(entry) ?? `${path}/${entry.name}`;
     if (entry.kind === 'file') {
       rows.push(fileRow(entry as FileSystemFileHandle, dir, key, depth, title));
       continue;
@@ -1127,6 +1130,7 @@ function setFull(on: boolean) {
   if (on === full) return;
   full = on;
   applyLook();
+  if (inApp) return void setFullScreen(on).catch(() => {});
   if (on) {
     // If the browser refuses, the clean layout still fills the window.
     document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(
@@ -1194,7 +1198,7 @@ async function openSettings() {
     field('Line numbers', '', toggle('lineNumbers')),
     field('Minimap', '', toggle('minimap')),
     el('details', {}, el('summary', { textContent: 'Keyboard shortcuts' }), keys,
-      el('p', { textContent: `In a normal browser tab, the browser keeps ${mod}N, ${mod}W and ${mod}${mac ? '⇧' : 'Shift+'}T for itself. Install Papyrash to use them, or use the second shortcut.` })),
+      ...(inApp ? [] : [el('p', { textContent: `In a normal browser tab, the browser keeps ${mod}N, ${mod}W and ${mod}${mac ? '⇧' : 'Shift+'}T for itself. Install Papyrash to use them, or use the second shortcut.` })])),
     el('section', { className: 'about' },
       el('strong', { textContent: 'Papyrash' }),
       el('span', { textContent: `Version ${version} "${versionName}"` }),
@@ -1299,6 +1303,7 @@ async function onDrop(e: DragEvent) {
     return addImages(images);
   }
   // The handles have to be requested before the first await.
+  if (inApp) return toast('Use Open to open files, or right-click a file on your computer and open it with Papyrash.');
   const handles = await Promise.all(items.map((i) => i.getAsFileSystemHandle()));
   for (const h of handles) if (h?.kind === 'file') await openFrom(h as FileSystemFileHandle);
 }
@@ -1356,16 +1361,28 @@ async function start() {
   document.addEventListener('fullscreenchange', () => {
     if (!document.fullscreenElement) setFull(false);
   });
+  if (inApp) {
+    // The window's own buttons can leave full screen too.
+    window.addEventListener('resize', () => full && void isFullScreen().then((on) => on || setFull(false)));
+    await onClosing(finishWriting);
+  }
   $('s-theme').addEventListener('click', () => setTheme(isNight() ? 'day' : 'night'));
   $('s-settings').addEventListener('click', () => void openSettings());
 
   void renderTree();
   await refresh();
   // Files opened from Finder or Explorer once the app is installed.
+  if (inApp) return onOpened(openFrom);
   window.launchQueue?.setConsumer(async (params) => {
     for (const h of params.files) if (h.kind === 'file') await openFrom(h as FileSystemFileHandle);
   });
 }
+
+/** Called just before the app closes. */
+const finishWriting = () => Promise.all(tabs.map(async (tab) => {
+  await keepDraft(tab);
+  if (isDirty(tab) && (tab.handle || root)) await save(tab);
+}));
 
 function welcome(text?: string, button?: string, run?: () => Promise<boolean>) {
   $('welcome').hidden = false;
@@ -1394,7 +1411,7 @@ async function boot() {
   await start();
 }
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && !inApp && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => toast('Offline use could not be set up.'));
 }
 

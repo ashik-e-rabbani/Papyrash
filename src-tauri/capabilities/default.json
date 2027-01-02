@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The page can hear when a file is opened or the app closes. Files go only through the commands in src/files.rs, which check what was chosen.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}
