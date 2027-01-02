@@ -51,3 +51,32 @@ export async function restorePictures(used: Set<string>) {
     else await dbDel('pictures', id);
   }
 }
+
+const LONGEST = 2000;
+const HEAVY = 4 * 1024 * 1024;
+
+/** Reads any image the browser can show. Very large ones are made smaller, and unusual types become PNG or WebP. */
+export async function importPicture(file: File): Promise<{ id: string; w: number; h: number }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const [w, h] = [img.naturalWidth || 600, img.naturalHeight || 400];
+    const scale = Math.min(1, LONGEST / Math.max(w, h));
+    // Drawing a moving GIF would stop it, so those stay as they are.
+    if (extensionFor(file.type) && (file.type === 'image/gif' || (scale === 1 && file.size < HEAVY))) {
+      return { id: await addPicture(new Uint8Array(await file.arrayBuffer()), file.type), w, h };
+    }
+    const size = { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)) };
+    const canvas = new OffscreenCanvas(size.w, size.h);
+    const paper = canvas.getContext('2d')!;
+    paper.imageSmoothingQuality = 'high';
+    paper.drawImage(img, 0, 0, size.w, size.h);
+    const type = file.type === 'image/jpeg' ? file.type : /webp|avif/.test(file.type) ? 'image/webp' : 'image/png';
+    const blob = await canvas.convertToBlob({ type, quality: 0.9 });
+    return { id: await addPicture(new Uint8Array(await blob.arrayBuffer()), blob.type), ...size };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

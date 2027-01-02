@@ -7,9 +7,9 @@ import { createState, describe, languageEffect, type Reading, viewEffects, type 
 import {
   askRead, askWrite, canRead, canWrite, type Content, copyFile, createUnique, type Eol, exists, isError, listDir, type Loaded, readFile, UnsupportedFile, writeFile,
 } from './files';
-import { pictureData, restorePictures } from './pictures';
+import { importPicture, pictureData, restorePictures } from './pictures';
 import {
-  clean, isPlain, type Level, levelAt, PLAIN, type Rich, richOf, sameLook, sliceNote, type Style, stylesAt, toggleHeading, toggleStyle, withoutPictures,
+  clean, insertPicture, isPlain, type Level, levelAt, PLAIN, type Rich, richOf, sameLook, sliceNote, type Style, stylesAt, toggleHeading, toggleStyle, withoutPictures,
 } from './rich';
 import { $, ask, askName, dialogOpen, el, field, FILE_TYPES, openMenu, sheet, toast } from './ui';
 
@@ -1254,11 +1254,50 @@ function onWheel(e: WheelEvent) {
   wheel = 0;
 }
 
+const MAX_IMAGES = 200 * 1024 * 1024;
+const imagesIn = (data: DataTransfer | null) => [...(data?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+const canAddImages = () => !!richOf(view.state) && !view.state.readOnly;
+
+async function addImages(files: File[]) {
+  const tab = active;
+  for (const file of files) {
+    const used = new Set(richOf(stateOf(tab))?.pictures.map((p) => p.id));
+    const total = [...used].reduce((sum, id) => sum + (pictureData(id)?.blob.size ?? 0), 0);
+    if (total > MAX_IMAGES) return toast('This note already holds 200 MB of images. Start another note for more.');
+    const picture = await importPicture(file).catch(() => null);
+    if (!picture) toast(`${file.name || 'This image'} could not be read. PNG, JPEG, GIF, WebP and SVG work.`);
+    else if (tab !== active || !canAddImages()) return toast('The image was not added, because you moved to another file.');
+    else insertPicture(view, picture);
+  }
+  view.focus();
+}
+
+function chooseImages() {
+  const input = el('input', { type: 'file', accept: 'image/*', multiple: true });
+  input.addEventListener('change', () => void addImages([...(input.files ?? [])]));
+  input.click();
+}
+
+/** Text from Word and similar also brings a picture of itself. There the text wins. */
+function onPaste(e: ClipboardEvent) {
+  const images = imagesIn(e.clipboardData);
+  const has = (type: string) => !!e.clipboardData?.getData(type);
+  if (!images.length || !canAddImages() || (has('text/plain') && has('text/html'))) return;
+  e.preventDefault();
+  e.stopPropagation();
+  void addImages(images);
+}
+
 async function onDrop(e: DragEvent) {
   const items = [...(e.dataTransfer?.items ?? [])].filter((i) => i.kind === 'file');
   if (!items.length) return;
   e.preventDefault();
   e.stopPropagation();
+  const images = imagesIn(e.dataTransfer);
+  if (images.length === items.length && canAddImages() && view.dom.contains(e.target as Node)) {
+    view.dispatch({ selection: { anchor: view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
+    return addImages(images);
+  }
   // The handles have to be requested before the first await.
   const handles = await Promise.all(items.map((i) => i.getAsFileSystemHandle()));
   for (const h of handles) if (h?.kind === 'file') await openFrom(h as FileSystemFileHandle);
@@ -1302,6 +1341,8 @@ async function start() {
     if (pending.length) e.preventDefault();
   });
 
+  view.contentDOM.addEventListener('paste', onPaste, true);
+  $('add-image').addEventListener('click', chooseImages);
   $('new-tab').addEventListener('click', () => newTab());
   $('toggle-files').addEventListener('click', toggleFiles);
   $('new-file').addEventListener('click', newFileMenu);

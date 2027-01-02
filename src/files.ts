@@ -21,7 +21,7 @@ export interface Loaded extends Content {
 export class UnsupportedFile extends Error {}
 
 const MAX_BYTES = 30 * 1024 * 1024;
-const MAX_NOTE_BYTES = 200 * 1024 * 1024;
+const MAX_NOTE_BYTES = 500 * 1024 * 1024;
 
 function detectEol(text: string): Eol {
   const crlf = text.split('\r\n').length - 1;
@@ -42,7 +42,7 @@ const bytesOf = async (file: Blob) => new Uint8Array(await file.arrayBuffer());
 export async function readFile(handle: FileSystemFileHandle): Promise<Loaded> {
   const file = await handle.getFile();
   if (isAsh(file.name)) {
-    if (file.size > MAX_NOTE_BYTES) throw new UnsupportedFile(`${file.name} is larger than 200 MB.`);
+    if (file.size > MAX_NOTE_BYTES) throw new UnsupportedFile(`${file.name} is larger than 500 MB.`);
     const bytes = await bytesOf(file);
     try {
       return { ...(await unpackNote(bytes)), mtime: file.lastModified, eol: 'lf', bom: false };

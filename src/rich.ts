@@ -154,6 +154,15 @@ const keepWhole = EditorState.transactionFilter.of((tr) => {
   return stray ? [] : tr;
 });
 
+/** An image covers the selection colour behind it, so a chosen one gets an outline. */
+const showChosen = EditorView.updateListener.of(({ view }) => {
+  const { ranges } = view.state.selection;
+  view.contentDOM.querySelectorAll('.picture').forEach((img) => {
+    const at = view.posAtDOM(img);
+    img.classList.toggle('chosen', ranges.some((r) => r.from <= at && r.to > at));
+  });
+});
+
 class PictureWidget extends WidgetType {
   constructor(readonly picture: Picture) { super(); }
   eq(other: PictureWidget) {
@@ -286,7 +295,7 @@ export function sliceNote(state: EditorState, from: number, to: number): Note {
 }
 
 /** Puts formatted text in place of the selection. */
-export function insertNote(view: EditorView, { text, rich }: Note, at = view.state.selection.main, userEvent = 'input.paste') {
+export function insertNote(view: EditorView, { text, rich }: Note, at: { from: number; to: number } = view.state.selection.main, userEvent = 'input.paste') {
   const { state } = view;
   const from = at.from;
   const end = from + text.length;
@@ -309,7 +318,41 @@ export function insertNote(view: EditorView, { text, rich }: Note, at = view.sta
   });
 }
 
+/** The part being dragged within this note, so a drop can move it. */
+let dragged: { view: EditorView; from: number; to: number } | null = null;
+
 const clipboard = EditorView.domEventHandlers({
+  mousedown(event, view) {
+    if (!(event.target instanceof HTMLElement) || !event.target.matches('.picture') || event.button) return false;
+    const at = view.posAtDOM(event.target);
+    view.dispatch({ selection: { anchor: at, head: at + 1 } });
+    view.focus();
+    return true;
+  },
+  dragstart(event, view) {
+    const { main, ranges } = view.state.selection;
+    dragged = !main.empty && ranges.length === 1 ? { view, from: main.from, to: main.to } : null;
+    if (dragged) event.dataTransfer?.setData('text/html', toClipboard(sliceNote(view.state, main.from, main.to)));
+    return false;
+  },
+  dragend: () => void (dragged = null),
+  drop(event, view) {
+    const html = event.dataTransfer?.getData('text/html');
+    const source = dragged?.view === view ? dragged : null;
+    dragged = null;
+    if ((!html && !source) || view.state.readOnly) return false;
+    const note = source ? sliceNote(view.state, source.from, source.to) : fromHtml(html!, false);
+    if (!note.text.trim()) return false;
+    event.preventDefault();
+    const at = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+    if (source && at >= source.from && at <= source.to) return true;
+    insertNote(view, note, { from: at, to: at }, 'input.drop');
+    if (source && !event.altKey && !event.ctrlKey) {
+      const by = at <= source.from ? note.text.length : 0;
+      view.dispatch({ changes: { from: source.from + by, to: source.to + by }, userEvent: 'delete' });
+    }
+    return true;
+  },
   copy: (event, view) => copyRich(event, view),
   cut: (event, view) => {
     if (view.state.readOnly || !copyRich(event, view)) return false;
@@ -337,9 +380,12 @@ function copyRich(event: ClipboardEvent, { state }: EditorView): boolean {
   return true;
 }
 
+export const insertPicture = (view: EditorView, picture: Omit<Picture, 'at'>) =>
+  insertNote(view, { text: PICTURE, rich: { ...PLAIN, pictures: [{ ...picture, at: 0 }] } });
+
 export const richText = (rich: Rich): Extension => [
   shortcuts, clipboard,
-  richField.init(() => rich), nextStyles, undoFormatting, keepWhole,
+  richField.init(() => rich), nextStyles, undoFormatting, keepWhole, showChosen,
   EditorView.editorAttributes.of({ class: 'note' }),
   EditorView.clipboardOutputFilter.of(withoutPictures),
   EditorView.clipboardInputFilter.of(withoutPictures),
