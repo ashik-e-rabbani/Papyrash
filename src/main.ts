@@ -1,11 +1,16 @@
-import type { EditorState, Text } from '@codemirror/state';
+import type { EditorState } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { author, version, versionName } from '../package.json';
+import { isAsh, toClipboard } from './ash';
 import { dbAll, dbDel, dbGet, dbSet } from './db';
 import { createState, describe, languageEffect, type Reading, viewEffects, type ViewSettings } from './editor';
 import {
-  askRead, askWrite, canRead, canWrite, copyFile, createUnique, type Eol, exists, isError, listDir, readFile, UnsupportedFile, writeFile,
+  askRead, askWrite, canRead, canWrite, type Content, copyFile, createUnique, type Eol, exists, isError, listDir, type Loaded, readFile, UnsupportedFile, writeFile,
 } from './files';
+import { importPicture, pictureData, restorePictures } from './pictures';
+import {
+  clean, insertPicture, isPlain, type Level, levelAt, PLAIN, type Rich, richOf, sameLook, sliceNote, type Style, stylesAt, toggleHeading, toggleStyle, withoutPictures,
+} from './rich';
 import { $, ask, askName, dialogOpen, el, field, FILE_TYPES, openMenu, sheet, toast } from './ui';
 
 const AUTOSAVE_MS = 700;
@@ -27,6 +32,9 @@ interface Settings extends ViewSettings {
 /** missing: gone from disk. conflict: changed on disk and here. permission: the browser needs a click first. */
 type Problem = 'missing' | 'conflict' | 'permission' | 'failed' | null;
 
+/** The text and formatting at one moment. Cheap to keep, since the editor never changes them in place. */
+type Kept = Pick<EditorState, 'doc'> & { rich?: Rich };
+
 interface Tab {
   id: string;
   name: string;
@@ -36,7 +44,7 @@ interface Tab {
   state: EditorState;
   scroll: ReturnType<EditorView['scrollSnapshot']> | null;
   /** What is on disk as far as we know, or null when nothing has been written. */
-  saved: Text | null;
+  saved: Kept | null;
   mtime: number;
   eol: Eol;
   bom: boolean;
@@ -53,6 +61,7 @@ interface StoredTab {
   handle: FileSystemFileHandle | null;
   dir: FileSystemDirectoryHandle | null;
   text: string;
+  rich?: Rich;
   dirty: boolean;
   mtime: number;
   eol: Eol;
@@ -82,18 +91,23 @@ let folded = new Set<string>();
 // ---------- Helpers ----------
 
 const bare: ViewSettings = { wrap: true, lineNumbers: false, minimap: false };
-/** Read mode, and hacker mode in full screen, show only the text whatever the settings say. */
-const look = (): ViewSettings => (active?.reading || (settings.hacker && full) ? bare : settings);
+/** Notes, read mode, and hacker mode in full screen, show only the text whatever the settings say. */
+const look = (): ViewSettings => (active?.reading || (active && isAsh(active.name)) || (settings.hacker && full) ? bare : settings);
 
 const isProse = (name: string) => [null, 'Markdown'].includes(describe(name)?.name ?? null);
 const readingLook = (): Reading => (active?.reading ? (isProse(active.name) ? 'page' : 'code') : false);
 
 const stateOf = (tab: Tab) => (tab === active && view ? view.state : tab.state);
 const textOf = (tab: Tab) => stateOf(tab).doc.toString();
+const kept = (state: EditorState): Kept => ({ doc: state.doc, rich: richOf(state) });
+const keptOf = (tab: Tab) => kept(stateOf(tab));
 const isDirty = (tab: Tab) => {
-  const doc = stateOf(tab).doc;
-  return tab.saved ? !tab.saved.eq(doc) : doc.length > 0;
+  const { doc, rich } = keptOf(tab);
+  return tab.saved ? !tab.saved.doc.eq(doc) || !sameLook(tab.saved.rich, rich, doc) : doc.length > 0;
 };
+/** What goes into the file. */
+const contentOf = ({ doc, rich }: Kept): Content => ({ text: doc.toString(), rich: rich && clean(rich, doc) });
+const matches = (disk: Content, { doc, rich }: Kept) => disk.text === doc.toString() && sameLook(disk.rich, rich, doc);
 
 // Disk work runs one piece at a time, so two saves can never race for the same file or name.
 let queue: Promise<unknown> = Promise.resolve();
@@ -105,7 +119,7 @@ function inOrder<T>(work: () => Promise<T>): Promise<T> {
 
 function toStored(tab: Tab): StoredTab {
   const { id, name, handle, dir, mtime, eol, bom, reading } = tab;
-  return { id, name, handle, dir, mtime, eol, bom, reading, text: textOf(tab), dirty: isDirty(tab), cursor: stateOf(tab).selection.main.head };
+  return { id, name, handle, dir, mtime, eol, bom, reading, text: textOf(tab), rich: richOf(stateOf(tab)), dirty: isDirty(tab), cursor: stateOf(tab).selection.main.head };
 }
 
 const keepDraft = (tab: Tab) => {
@@ -123,6 +137,9 @@ const keepPlaces = () => {
 
 // ---------- Tabs ----------
 
+/** Only .ash notes have formatting. */
+const richFor = (name: string, rich?: Rich) => (isAsh(name) ? rich ?? PLAIN : undefined);
+
 function makeTab(from: Partial<StoredTab> & { name: string }): Tab {
   const eol = from.eol ?? 'lf';
   const tab: Tab = {
@@ -130,7 +147,7 @@ function makeTab(from: Partial<StoredTab> & { name: string }): Tab {
     name: from.name,
     handle: from.handle ?? null,
     dir: from.dir ?? null,
-    state: createState(from.text ?? '', eol, settings, onUpdate, from.cursor),
+    state: createState(from.text ?? '', eol, settings, onUpdate, from.cursor, richFor(from.name, from.rich)),
     scroll: null,
     saved: null,
     mtime: from.mtime ?? 0,
@@ -142,7 +159,7 @@ function makeTab(from: Partial<StoredTab> & { name: string }): Tab {
     saveTimer: 0,
     draftTimer: 0,
   };
-  if (tab.handle && !from.dirty) tab.saved = tab.state.doc;
+  if (tab.handle && !from.dirty) tab.saved = kept(tab.state);
   void applyLanguage(tab);
   return tab;
 }
@@ -379,7 +396,8 @@ async function allowFolder(dir: FileSystemDirectoryHandle) {
 // ---------- Saving ----------
 
 function onUpdate(u: ViewUpdate) {
-  if (u.docChanged) {
+  const changed = u.docChanged || richOf(u.startState) !== richOf(u.state);
+  if (changed) {
     const tab = active;
     clearTimeout(tab.draftTimer);
     tab.draftTimer = window.setTimeout(() => void keepDraft(tab), DRAFT_MS);
@@ -388,7 +406,8 @@ function onUpdate(u: ViewUpdate) {
     renderSave();
     scheduleWords();
   }
-  if (u.selectionSet || u.docChanged) renderPosition();
+  if (u.selectionSet || changed) renderPosition();
+  renderFormat();
 }
 
 function scheduleSave(tab: Tab) {
@@ -423,12 +442,12 @@ async function writeTab(tab: Tab) {
       const modified = (await tab.handle.getFile()).lastModified;
       if (modified !== tab.mtime) {
         const disk = await readFile(tab.handle);
-        if (disk.text !== tab.saved?.toString() && disk.text !== textOf(tab)) return void (tab.problem = 'conflict');
+        if (!(tab.saved && matches(disk, tab.saved)) && !matches(disk, keptOf(tab))) return void (tab.problem = 'conflict');
       }
     }
-    const doc = stateOf(tab).doc;
-    tab.mtime = await writeFile(tab.handle, doc.toString(), tab.eol, tab.bom);
-    tab.saved = doc;
+    const now = keptOf(tab);
+    tab.mtime = await writeFile(tab.handle, contentOf(now), tab.eol, tab.bom);
+    tab.saved = now;
     tab.problem = null;
     if (isDirty(tab)) scheduleSave(tab);
   } catch (e) {
@@ -453,10 +472,13 @@ async function syncFromDisk(tab: Tab) {
       }
       const file = await tab.handle!.getFile();
       if (tab.problem === 'missing' || (tab.problem === 'permission' && !isDirty(tab))) tab.problem = null;
-      if (file.lastModified === tab.mtime && tab.saved) return;
+      // The browser can clear its storage. Reading the note again brings its images back.
+      const lost = !!richOf(stateOf(tab))?.pictures.some((p) => !pictureData(p.id));
+      if (file.lastModified === tab.mtime && tab.saved && !lost) return;
       const disk = await readFile(tab.handle!);
-      if (disk.text === textOf(tab)) {
-        tab.saved = stateOf(tab).doc;
+      if (lost) rebuild(tab, contentOf(keptOf(tab)));
+      if (matches(disk, keptOf(tab))) {
+        tab.saved = keptOf(tab);
         tab.mtime = disk.mtime;
         if (tab.problem === 'conflict') tab.problem = null;
       } else if (!isDirty(tab)) replaceText(tab, disk);
@@ -473,20 +495,40 @@ async function syncFromDisk(tab: Tab) {
   else renderTab(tab);
 }
 
-function replaceText(tab: Tab, disk: Awaited<ReturnType<typeof readFile>>) {
+function replaceText(tab: Tab, disk: Loaded) {
   Object.assign(tab, { mtime: disk.mtime, eol: disk.eol, bom: disk.bom, problem: null });
-  const at = Math.min(stateOf(tab).selection.main.head, disk.text.length);
+  rebuild(tab, disk);
+  tab.saved = kept(tab.state);
+  void applyLanguage(tab);
+  void keepDraft(tab);
+}
+
+/** Notes and text files need different editors, so a tab gets a new one when its type changes. */
+function fitType(tab: Tab) {
+  if (isAsh(tab.name) === !!richOf(stateOf(tab))) return;
+  const wasDirty = isDirty(tab);
+  Object.assign(tab, { eol: 'lf', bom: false });
+  rebuild(tab, { text: textOf(tab).replace(/\r\n?/g, '\n') });
+  if (!wasDirty && tab.saved) tab.saved = kept(tab.state);
+}
+
+function rebuild(tab: Tab, content: Content) {
+  const text = isAsh(tab.name) ? content.text : withoutPictures(content.text);
+  const at = Math.min(stateOf(tab).selection.main.head, text.length);
   if (tab === active) tab.scroll = view.scrollSnapshot();
   // A fresh state, because line ending handling is fixed when a state is created.
-  tab.state = createState(disk.text, disk.eol, settings, onUpdate, at);
-  tab.saved = tab.state.doc;
+  tab.state = createState(text, tab.eol, settings, onUpdate, at, richFor(tab.name, content.rich));
   if (tab === active) {
     view.setState(tab.state);
     view.dispatch({ effects: [...viewEffects(look(), readingLook()), ...(tab.scroll ? [tab.scroll] : [])] });
   }
-  void applyLanguage(tab);
-  void keepDraft(tab);
 }
+
+/** Says why a note cannot simply become another type, or returns false. */
+function losesLook(from: string, to: string, rich: Rich | undefined): boolean {
+  return isAsh(from) && !isAsh(to) && !isPlain(rich);
+}
+const LOSES = 'Only .ash notes keep formatting and images. Use Save as to make a text copy.';
 
 function validName(name: string): boolean {
   if (!/[\\/:*?"<>|]/.test(name) && !name.startsWith('.')) return true;
@@ -502,6 +544,7 @@ async function rename(tab: Tab) {
   view.focus();
   if (!name || (name === tab.name && tab.handle)) return;
   if (!validName(name)) return;
+  if (losesLook(tab.name, name, richOf(stateOf(tab)))) return toast(LOSES);
   if (tab.handle) await save(tab);
   if (tab.handle && (isDirty(tab) || tab.problem)) return toast('Save the file first, then rename it.');
   try {
@@ -516,16 +559,17 @@ async function rename(tab: Tab) {
       if (await exists(dir, name)) throw new UnsupportedFile(`${name} already exists in that folder.`);
       const old = tab.handle;
       const oldName = tab.name;
-      const doc = stateOf(tab).doc;
+      const now = keptOf(tab);
       const handle = await dir.getFileHandle(name, { create: true });
-      const mtime = await writeFile(handle, doc.toString(), tab.eol, tab.bom);
-      Object.assign(tab, { handle, dir, name, mtime, saved: doc, problem: null });
+      const mtime = await writeFile(handle, contentOf(now), tab.eol, tab.bom);
+      Object.assign(tab, { handle, dir, name, mtime, saved: now, problem: null });
       // The old file goes only after the new one is safely written.
       if (old) await dir.removeEntry(oldName);
     });
   } catch (e) {
     toast(e instanceof UnsupportedFile ? e.message : `The file could not be renamed to ${name}.`);
   }
+  fitType(tab);
   void applyLanguage(tab);
   void keepDraft(tab);
   if (isDirty(tab)) scheduleSave(tab);
@@ -542,9 +586,13 @@ async function saveAs(tab: Tab) {
       }
     }
     await inOrder(async () => {
-      const doc = stateOf(tab).doc;
-      const mtime = await writeFile(handle, doc.toString(), tab.eol, tab.bom);
-      Object.assign(tab, { handle, name: handle.name, dir: await parentOf(handle), mtime, saved: doc, problem: null });
+      const now = keptOf(tab);
+      if (losesLook(tab.name, handle.name, now.rich)) toast('Formatting and images are left out. Only .ash notes keep them.');
+      const content = contentOf(now);
+      if (!isAsh(handle.name)) content.text = withoutPictures(content.text);
+      const mtime = await writeFile(handle, content, tab.eol, tab.bom);
+      Object.assign(tab, { handle, name: handle.name, dir: await parentOf(handle), mtime, saved: now, problem: null });
+      fitType(tab);
     });
     await listSingle(handle);
     void applyLanguage(tab);
@@ -586,6 +634,16 @@ function fileMenu(anchor: HTMLElement, file: FileSystemFileHandle, dir: FileSyst
   ]);
 }
 
+/** Copies the file as it is, or only the text when a note becomes another type or the other way round. */
+async function copyAs(file: FileSystemFileHandle, dir: FileSystemDirectoryHandle, name: string): Promise<FileSystemFileHandle> {
+  if (isAsh(file.name) === isAsh(name)) return copyFile(file, dir, name);
+  const { text, rich, eol, bom } = await readFile(file);
+  const copy = await dir.getFileHandle(name, { create: true });
+  await writeFile(copy, { text: isAsh(name) ? text.replace(/\r\n?/g, '\n') : withoutPictures(text) }, eol, bom);
+  if (!isPlain(rich)) toast('Formatting and images are left out. Only .ash notes keep them.');
+  return copy;
+}
+
 /** Saves a copy next to the original, usually as another file type, and opens it. */
 async function saveCopy(file: FileSystemFileHandle, dir: FileSystemDirectoryHandle) {
   const name = await askName('Save as', file.name, true);
@@ -597,7 +655,7 @@ async function saveCopy(file: FileSystemFileHandle, dir: FileSystemDirectoryHand
   try {
     const copy = await inOrder(async () => {
       if (await exists(dir, name)) throw new UnsupportedFile(`${name} already exists in that folder.`);
-      return copyFile(file, dir, name);
+      return copyAs(file, dir, name);
     });
     await openHandle(copy, dir);
   } catch (e) {
@@ -618,7 +676,8 @@ async function renameFile(file: FileSystemFileHandle, dir: FileSystemDirectoryHa
     await inOrder(async () => {
       if (name.toLowerCase() === file.name.toLowerCase()) throw new UnsupportedFile('Changing only capital letters is not supported yet.');
       if (await exists(dir, name)) throw new UnsupportedFile(`${name} already exists in that folder.`);
-      await copyFile(file, dir, name);
+      if (losesLook(file.name, name, isAsh(file.name) ? (await readFile(file)).rich : undefined)) throw new UnsupportedFile(LOSES);
+      await copyAs(file, dir, name);
       await dir.removeEntry(file.name);
     });
   } catch (e) {
@@ -696,9 +755,10 @@ function renderAll() {
   renderBanner();
   renderSave();
   renderPosition();
+  renderFormat();
   renderWords();
   $('s-edit').hidden = !active.reading;
-  $('s-lang').textContent = describe(active.name)?.name ?? 'Plain text';
+  $('s-lang').textContent = isAsh(active.name) ? 'Papyrash note' : describe(active.name)?.name ?? 'Plain text';
   document.title = `${active.name} | Papyrash`;
   for (const row of document.querySelectorAll<HTMLElement>('.row.file')) markRow(row);
 }
@@ -754,6 +814,34 @@ function savedAt(mtime: number): string {
   return `Saved at ${day} ${when.toLocaleTimeString('en-US')}`;
 }
 
+const formatKeys: Record<string, [name: string, key: string]> = {
+  b: ['Bold', 'B'], i: ['Italic', 'I'], u: ['Underline', 'U'], s: ['Strikethrough', `${mac ? '⇧' : 'Shift+'}X`],
+  1: ['Large heading', `${mac ? '⌥' : 'Alt+'}1`], 2: ['Medium heading', `${mac ? '⌥' : 'Alt+'}2`], 3: ['Small heading', `${mac ? '⌥' : 'Alt+'}3`],
+};
+const formatButtons = [...document.querySelectorAll<HTMLButtonElement>('#format [data-style], #format [data-level]')];
+for (const b of formatButtons) {
+  const { style, level } = b.dataset;
+  const [name, key] = formatKeys[(style ?? level)!];
+  b.title = `${name} (${mac ? '⌘' : 'Ctrl+'}${key})`;
+  b.setAttribute('aria-label', name);
+  b.addEventListener('mousedown', (e) => e.preventDefault()); // Keeps the cursor in the text.
+  b.addEventListener('click', () => {
+    (style ? toggleStyle(style as Style) : toggleHeading(Number(level) as Level))(view);
+    view.focus();
+  });
+}
+
+function renderFormat() {
+  const note = !!richOf(view.state);
+  $('format').hidden = !note || active.reading;
+  if (!note) return;
+  const styles = stylesAt(view.state);
+  const level = levelAt(view.state);
+  for (const b of formatButtons) {
+    b.setAttribute('aria-pressed', String(b.dataset.style ? styles.includes(b.dataset.style as Style) : Number(b.dataset.level) === level));
+  }
+}
+
 function renderPosition() {
   const { doc, selection } = view.state;
   const line = doc.lineAt(selection.main.head);
@@ -767,11 +855,16 @@ function renderPosition() {
 async function copyText() {
   const { state } = view;
   const chosen = state.selection.ranges.filter((r) => !r.empty).map((r) => state.sliceDoc(r.from, r.to));
-  const text = chosen.length ? chosen.join('\n') : textOf(active);
+  const text = withoutPictures(chosen.length ? chosen.join('\n') : textOf(active));
   view.focus();
   if (!text) return toast('There is nothing to copy yet.');
   try {
-    await navigator.clipboard.writeText(text);
+    const { main, ranges } = state.selection;
+    if (richOf(state) && ranges.length === 1) {
+      const html = toClipboard(sliceNote(state, main.empty ? 0 : main.from, main.empty ? state.doc.length : main.to));
+      const as = (type: string, data: string) => ({ [type]: new Blob([data], { type }) });
+      await navigator.clipboard.write([new ClipboardItem({ ...as('text/plain', text), ...as('text/html', html) })]);
+    } else await navigator.clipboard.writeText(text);
     toast(chosen.length ? 'The selected text is copied.' : `All the text in ${active.name} is copied.`);
   } catch {
     toast('The browser did not allow copying. Try again.');
@@ -784,7 +877,7 @@ const scheduleWords = () => {
   wordTimer = window.setTimeout(renderWords, 300);
 };
 function renderWords() {
-  const n = view.state.doc.toString().match(/\S+/g)?.length ?? 0;
+  const n = withoutPictures(view.state.doc.toString()).match(/\S+/g)?.length ?? 0;
   $('s-words').textContent = `${n.toLocaleString()} ${n === 1 ? 'word' : 'words'}`;
 }
 
@@ -1014,6 +1107,7 @@ function applyLook() {
   $('s-full').title = full ? 'Leave full screen' : 'Full screen';
   $('s-full').setAttribute('aria-label', $('s-full').title);
   $('s-edit').hidden = !active.reading;
+  renderFormat();
   view.dispatch({ effects: viewEffects(look(), readingLook()) });
   applyTheme();
   setSize(currentSize());
@@ -1084,6 +1178,8 @@ async function openSettings() {
     ['Find and replace', `${mod}F`], ['Go to line', 'Ctrl+G'], ['Select next match', `${mod}D`],
     ['Text size', `${mod}+ , ${mod}- , ${mod}0`], ['Show files', `${mod}\\`],
     ['Hacker mode', `${mod}${mac ? '⇧' : 'Shift+'}Enter`], ['Full screen', `${mod}${mac ? '⇧' : 'Shift+'}F, Esc to leave`],
+    ['In .ash notes: bold, italic, underline', `${mod}B, ${mod}I, ${mod}U`], ['In .ash notes: strikethrough', `${mod}${mac ? '⇧' : 'Shift+'}X`],
+    ['In .ash notes: headings', `${mod}${mac ? '⌥' : 'Alt+'}1 to 3`],
     ['Day or night', `${mod}${mac ? '⇧' : 'Shift+'}L`], ['Settings', `${mod},`],
   ]) keys.append(el('dt', { textContent: what }), el('dd', { textContent: how }));
 
@@ -1158,11 +1254,50 @@ function onWheel(e: WheelEvent) {
   wheel = 0;
 }
 
+const MAX_IMAGES = 200 * 1024 * 1024;
+const imagesIn = (data: DataTransfer | null) => [...(data?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+const canAddImages = () => !!richOf(view.state) && !view.state.readOnly;
+
+async function addImages(files: File[]) {
+  const tab = active;
+  for (const file of files) {
+    const used = new Set(richOf(stateOf(tab))?.pictures.map((p) => p.id));
+    const total = [...used].reduce((sum, id) => sum + (pictureData(id)?.blob.size ?? 0), 0);
+    if (total > MAX_IMAGES) return toast('This note already holds 200 MB of images. Start another note for more.');
+    const picture = await importPicture(file).catch(() => null);
+    if (!picture) toast(`${file.name || 'This image'} could not be read. PNG, JPEG, GIF, WebP and SVG work.`);
+    else if (tab !== active || !canAddImages()) return toast('The image was not added, because you moved to another file.');
+    else insertPicture(view, picture);
+  }
+  view.focus();
+}
+
+function chooseImages() {
+  const input = el('input', { type: 'file', accept: 'image/*', multiple: true });
+  input.addEventListener('change', () => void addImages([...(input.files ?? [])]));
+  input.click();
+}
+
+/** Text from Word and similar also brings a picture of itself. There the text wins. */
+function onPaste(e: ClipboardEvent) {
+  const images = imagesIn(e.clipboardData);
+  const has = (type: string) => !!e.clipboardData?.getData(type);
+  if (!images.length || !canAddImages() || (has('text/plain') && has('text/html'))) return;
+  e.preventDefault();
+  e.stopPropagation();
+  void addImages(images);
+}
+
 async function onDrop(e: DragEvent) {
   const items = [...(e.dataTransfer?.items ?? [])].filter((i) => i.kind === 'file');
   if (!items.length) return;
   e.preventDefault();
   e.stopPropagation();
+  const images = imagesIn(e.dataTransfer);
+  if (images.length === items.length && canAddImages() && view.dom.contains(e.target as Node)) {
+    view.dispatch({ selection: { anchor: view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
+    return addImages(images);
+  }
   // The handles have to be requested before the first await.
   const handles = await Promise.all(items.map((i) => i.getAsFileSystemHandle()));
   for (const h of handles) if (h?.kind === 'file') await openFrom(h as FileSystemFileHandle);
@@ -1174,6 +1309,7 @@ async function start() {
   const [stored, session] = await Promise.all([
     dbAll<StoredTab>('tabs'), dbGet<{ order: string[]; active?: string }>('kv', 'session'),
   ]);
+  await restorePictures(new Set(stored.flatMap((t) => t.rich?.pictures.map((p) => p.id) ?? [])));
   const order = session?.order ?? [];
   const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
   tabs = stored.sort((a, b) => place(a.id) - place(b.id)).map(makeTab);
@@ -1205,6 +1341,8 @@ async function start() {
     if (pending.length) e.preventDefault();
   });
 
+  view.contentDOM.addEventListener('paste', onPaste, true);
+  $('add-image').addEventListener('click', chooseImages);
   $('new-tab').addEventListener('click', () => newTab());
   $('toggle-files').addEventListener('click', toggleFiles);
   $('new-file').addEventListener('click', newFileMenu);

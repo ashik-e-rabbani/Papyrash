@@ -14,7 +14,9 @@ import {
 } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { showMinimap } from '@replit/codemirror-minimap';
+import { isAsh } from './ash';
 import type { Eol } from './files';
+import { type Rich, richText } from './rich';
 
 export interface ViewSettings {
   wrap: boolean;
@@ -76,7 +78,7 @@ const readingExt = (mode: Reading): Extension =>
     : [];
 
 export function createState(
-  doc: string, eol: Eol, view: ViewSettings, onUpdate: Parameters<typeof EditorView.updateListener.of>[0], cursor = 0,
+  doc: string, eol: Eol, view: ViewSettings, onUpdate: Parameters<typeof EditorView.updateListener.of>[0], cursor = 0, rich?: Rich,
 ): EditorState {
   const state = EditorState.create({
     doc,
@@ -88,7 +90,7 @@ export function createState(
       history(),
       drawSelection(),
       dropCursor(),
-      highlightSpecialChars(),
+      rich ? richText(rich) : highlightSpecialChars(), // That one would draw over the images.
       highlightActiveLine(),
       highlightSelectionMatches(),
       EditorState.allowMultipleSelections.of(true),
@@ -126,7 +128,7 @@ export function describe(name: string): LanguageDescription | null {
 
 /** Code gets bracket pairing. Plain text and Markdown do not, since it gets in the way of prose. */
 export async function languageEffect(name: string) {
-  const desc = describe(name);
+  const desc = isAsh(name) ? null : describe(name);
   if (!desc) return language.reconfigure([]);
   const support = await desc.load();
   return language.reconfigure(

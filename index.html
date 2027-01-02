@@ -30,6 +30,18 @@
       </nav>
       <main>
         <div id="banner" role="alert" hidden></div>
+        <div id="format" role="toolbar" aria-label="Formatting" hidden>
+          <button data-style="b"><b>B</b></button>
+          <button data-style="i"><i>I</i></button>
+          <button data-style="u"><u>U</u></button>
+          <button data-style="s"><s>S</s></button>
+          <span class="gap"></span>
+          <button data-level="1">H1</button>
+          <button data-level="2">H2</button>
+          <button data-level="3">H3</button>
+          <span class="gap"></span>
+          <button id="add-image" title="Add an image" aria-label="Add an image"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.3" r="1"/><path d="M2.5 11.5 6 8.5l2 1.8L11 7l3 3.2"/></svg></button>
+        </div>
         <div id="editor"></div>
       </main>
       <footer id="status">
