@@ -158,6 +158,7 @@ After a rebuild, run `npm start`, open the app once so it can fetch the update, 
 
 - Every push to `main` publishes the web version. Installed copies fetch it the next time they open online, and use it after a full close and reopen.
 - Every push to a branch such as `release/0.4.0` builds all the apps. They are on the run's page under **Actions > Apps**.
+- The word `dour` in the title or message of the newest commit skips these runs. For the check on a pull request, put it in the title or description. That works only for the owner.
 
 ## Help out
 

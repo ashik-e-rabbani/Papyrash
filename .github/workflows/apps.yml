@@ -8,10 +8,12 @@ on:
     branches: ['release/**']
   workflow_dispatch:
 
-# A newer push replaces a build that is still running.
+# The word "dour" in the newest commit message skips everything here.
+
+# A newer push replaces a build that is still running, unless the newer one is skipped.
 concurrency:
   group: apps-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !contains(github.event.head_commit.message, 'dour') }}
 
 permissions:
   contents: read
@@ -19,6 +21,7 @@ permissions:
 jobs:
   app:
     name: ${{ matrix.name }}
+    if: ${{ !contains(github.event.head_commit.message, 'dour') }}
     strategy:
       fail-fast: false
       matrix:
@@ -48,6 +51,7 @@ jobs:
 
   android:
     name: Android
+    if: ${{ !contains(github.event.head_commit.message, 'dour') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -69,6 +73,7 @@ jobs:
 
   iphone:
     name: iPhone simulator
+    if: ${{ !contains(github.event.head_commit.message, 'dour') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
