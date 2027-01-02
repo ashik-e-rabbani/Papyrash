@@ -77,13 +77,16 @@ impl Access {
         fs::remove_file(self.real(path))
     }
 
-    /// A folder can be missing too, such as on a drive that is not connected. Then only an exact path counts.
+    /// A folder can be missing too, such as on a drive that is not connected. Then the part that exists decides.
     fn lost(&self, dir: &Path) -> io::Result<PathBuf> {
+        if dir.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return dunce::canonicalize(dir);
+        }
         match dunce::canonicalize(dir) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let plain = !dir.components().any(|c| matches!(c, std::path::Component::ParentDir));
-                if plain { Ok(dir.to_path_buf()) } else { Err(e) }
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match (dir.parent(), dir.file_name()) {
+                (Some(above), Some(name)) => Ok(self.lost(above)?.join(name)),
+                _ => Ok(dir.to_path_buf()),
+            },
             other => other,
         }
     }
