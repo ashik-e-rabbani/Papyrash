@@ -88,6 +88,8 @@ You need [Rust](https://rustup.rs) and the [Tauri prerequisites](https://v2.taur
 
 The app can only reach files and folders you choose in a system window or open with Papyrash. It keeps its own settings and open tabs, separate from the web version.
 
+To open your text files with Papyrash, choose **Settings > Default text editor > Make default**. On Windows this opens the system's own settings, because Windows only lets you choose there. Web pages and code keep the app they have.
+
 GitHub builds all the apps when a branch such as `release/0.4.0` is pushed. They are on the run's page under **Actions > Apps**, and are not signed yet, so your system warns about them the first time.
 
 ## Apps for Android and iPhone

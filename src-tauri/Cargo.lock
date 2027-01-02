@@ -2155,7 +2155,12 @@ dependencies = [
 name = "papyrash"
 version = "0.0.0"
 dependencies = [
+ "block2",
  "dunce",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-uniform-type-identifiers",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -2163,6 +2168,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

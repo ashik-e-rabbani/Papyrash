@@ -1,0 +1,1 @@
+{ "bundle": { "linux": { "deb": { "files": { "/usr/share/mime/packages/papyrash.xml": "linux/papyrash.xml" } } } } }

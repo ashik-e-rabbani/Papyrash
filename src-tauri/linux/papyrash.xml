@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-papyrash">
+    <comment>Papyrash note</comment>
+    <glob pattern="*.ash"/>
+  </mime-type>
+</mime-info>

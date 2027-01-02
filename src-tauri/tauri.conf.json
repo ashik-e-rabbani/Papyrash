@@ -31,9 +31,16 @@
     "copyright": "© 2026 Ashik Rabbani",
     "license": "MIT",
     "fileAssociations": [
-      { "ext": ["ash"], "name": "Papyrash note", "mimeType": "application/x-papyrash", "role": "Editor", "rank": "Owner" },
+      {
+        "ext": ["ash"], "name": "Papyrash note", "description": "Papyrash note", "mimeType": "application/x-papyrash", "role": "Editor", "rank": "Owner",
+        "exportedType": { "identifier": "io.github.ashikerabbani.papyrash.note", "conformsTo": ["public.data"] }
+      },
       {
         "ext": ["txt", "log", "md", "markdown", "html", "htm", "css", "json", "js", "ts", "csv", "xml", "yml", "yaml", "py"],
+        "contentTypes": [
+          "public.plain-text", "net.daringfireball.markdown", "public.html", "public.css", "public.json",
+          "public.comma-separated-values-text", "public.xml", "public.yaml"
+        ],
         "name": "Text file", "mimeType": "text/plain", "role": "Editor", "rank": "Alternate"
       }
     ],

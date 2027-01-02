@@ -1,7 +1,7 @@
 import type { EditorState } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { author, version, versionName } from '../package.json';
-import { fullPath, inApp, isFullScreen, onClosing, onOpened, onPhone, setFullScreen } from './app';
+import { fullPath, inApp, isDefault, isFullScreen, makeDefault, onClosing, onOpened, onPhone, setFullScreen } from './app';
 import { isAsh, toClipboard } from './ash';
 import { dbAll, dbDel, dbGet, dbSet } from './db';
 import { createState, describe, languageEffect, type Reading, viewEffects, type ViewSettings } from './editor';
@@ -1165,6 +1165,27 @@ async function openSettings() {
       void openSettings();
     });
   });
+  const defaultField = async () => {
+    const button = el('button', { type: 'button', textContent: 'Make default' });
+    const row = field('Default text editor', 'Open text, Markdown and .ash files with Papyrash when you double-click them.', button);
+    const done = () => button.replaceWith(el('span', { textContent: 'Papyrash' }));
+    button.addEventListener('click', async (e) => {
+      e.preventDefault();
+      button.disabled = true;
+      try {
+        if ((await makeDefault()) === 'settings') toast('In the window that opened, choose Papyrash for .txt and .md.');
+        else {
+          done();
+          toast('Papyrash now opens your text files.');
+        }
+      } catch (e) {
+        toast(`Papyrash could not become the default. ${(e as Error).message}`);
+      }
+      button.disabled = false;
+    });
+    if (await isDefault().catch(() => false)) done();
+    return row;
+  };
   const choose = (options: [string, string][], value: string, change: (v: string) => void) => {
     const s = el('select');
     options.forEach(([v, label]) => s.append(new Option(label, v, false, v === value)));
@@ -1203,6 +1224,7 @@ async function openSettings() {
       settings.ext = v;
       void keepSettings();
     })),
+    ...(inApp && !onPhone ? [await defaultField()] : []),
     field('Wrap long lines', '', toggle('wrap')),
     field('Line numbers', '', toggle('lineNumbers')),
     field('Minimap', '', toggle('minimap')),

@@ -2,6 +2,7 @@
 //! Everything you see and type in is the same code as the web version, in `../src`.
 
 mod access;
+mod default_app;
 mod files;
 
 use std::{
@@ -123,6 +124,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             files::allowed, files::pick_folder, files::pick_files, files::pick_save,
             files::stat, files::list, files::read_file, files::write_file, files::create, files::remove_file,
+            default_app::is_default, default_app::make_default,
             take_opened, quit, set_full_screen, is_full_screen,
         ])
         .setup(|app| {

@@ -153,5 +153,10 @@ export async function onOpened(open: (file: FileSystemFileHandle) => Promise<unk
 export const onClosing = (finish: () => Promise<unknown>) =>
   listen('closing', () => void finish().catch(() => {}).then(() => call('quit')));
 
+/** Whether the system opens text files and notes with Papyrash. Windows does not tell. */
+export const isDefault = () => call<boolean>('is_default');
+/** "settings" means the system's own settings are open now, because only the person can choose there. */
+export const makeDefault = () => call<'done' | 'settings'>('make_default');
+
 export const setFullScreen = (on: boolean) => call<void>('set_full_screen', { on });
 export const isFullScreen = () => call<boolean>('is_full_screen');
