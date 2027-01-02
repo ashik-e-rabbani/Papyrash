@@ -1,6 +1,6 @@
 # Papyrash
 
-A quiet, open source writing app that saves straight to ordinary files on your own device. No account, no cloud.
+A quiet, open source note writing app that saves straight to ordinary files on your own device. No account, no cloud.
 
 ![Papyrash on a computer and a phone](docs/papyrash-beta.png)
 
