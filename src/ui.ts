@@ -51,7 +51,7 @@ export function ask(title: string, text: string, buttons: [string, string][]): P
 }
 
 export const FILE_TYPES: [string, string][] = [
-  ['txt', 'Plain text'], ['md', 'Markdown'], ['html', 'HTML'], ['css', 'CSS'], ['json', 'JSON'], ['js', 'JavaScript'],
+  ['txt', 'Plain text'], ['ash', 'Papyrash note'], ['md', 'Markdown'], ['html', 'HTML'], ['css', 'CSS'], ['json', 'JSON'], ['js', 'JavaScript'],
   ['ts', 'TypeScript'], ['py', 'Python'], ['xml', 'XML'], ['yaml', 'YAML'], ['csv', 'CSV'],
 ];
 
@@ -90,7 +90,7 @@ function typeField(input: HTMLInputElement): HTMLElement {
   input.addEventListener('input', () => {
     if ([...list.options].some((o) => o.value === extensionOf(input.value))) list.value = extensionOf(input.value);
   });
-  return field('File type', 'The text is copied as it is.', list);
+  return field('File type', 'Only Papyrash notes keep formatting and images.', list);
 }
 
 /** A small menu next to a button. Closes on Escape, on a click elsewhere, or after a choice. */

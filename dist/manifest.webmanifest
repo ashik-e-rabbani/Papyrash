@@ -17,6 +17,7 @@
     {
       "action": "./",
       "accept": {
+        "application/x-papyrash": [".ash"],
         "text/plain": [".txt", ".log"],
         "text/markdown": [".md", ".markdown"],
         "text/html": [".html", ".htm"],

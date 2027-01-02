@@ -18,6 +18,15 @@ You need [Node.js](https://nodejs.org) 20.19 or newer.
 
 This opens http://localhost:4747. Opening `index.html` directly does not work, because browsers block apps like this outside a web address. The version at localhost keeps its own settings and open tabs, separate from the installed one above.
 
+## Notes with formatting and images
+
+Choose **Papyrash note (.ash)** from **New file**, or make it the default type in Settings.
+
+- Use the buttons above the text or the shortcuts: `Cmd+B` bold, `Cmd+I` italic, `Cmd+U` underline, `Cmd+Shift+X` strikethrough, `Cmd+Option+1` to `3` for headings (`Ctrl` and `Alt` on Windows and Linux).
+- Paste or drag in images, or use the image button. They are stored inside the note. Images longer than 2000 pixels are made smaller.
+- An `.ash` file is an ordinary ZIP with a web page and its images inside. Rename a copy to `.zip` to open it without Papyrash.
+- Saving a note as another type keeps only the text.
+
 ## Hacker mode, full screen and read mode
 
 - **Hacker mode** is green text on black with a block cursor. Turn it on at the bottom of the window or with `Cmd+Shift+Enter` (`Ctrl+Shift+Enter` on Windows and Linux).
@@ -42,7 +51,7 @@ The copy button at the bottom copies the whole file. When some text is selected,
 - A new note becomes a file in your folder shortly after you start typing.
 - Every open tab also has a backup copy inside the browser, so text survives if a file cannot be written.
 - If another app changes a file while you have unsaved changes, Papyrash asks which version to keep.
-- Files that are not UTF-8 text, or are over 30 MB, are not opened, so they cannot be damaged.
+- Files that are not UTF-8 text, or are over 30 MB (500 MB for `.ash` notes), are not opened, so they cannot be damaged.
 
 ## Change the code
 
