@@ -88,6 +88,8 @@ You need [Rust](https://rustup.rs) and the [Tauri prerequisites](https://v2.taur
 
 The app can only reach files and folders you choose in a system window or open with Papyrash. It keeps its own settings and open tabs, separate from the web version.
 
+GitHub builds all the apps when a branch such as `release/0.4.0` is pushed. They are on the run's page under **Actions > Apps**, and are not signed yet, so your system warns about them the first time.
+
 ## Apps for Android and iPhone
 
 These come from the same code too, and are still early. Notes live in the app's own folder, so **removing the app also removes its notes**. Opening files from other places is not possible yet.
