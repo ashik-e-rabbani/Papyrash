@@ -71,6 +71,22 @@ Every push to `main` is built and published to GitHub Pages by `.github/workflow
 | `src/db.ts` | Browser storage for settings and backup copies |
 | `src/ui.ts`, `src/style.css` | Dialogs and appearance |
 | `serve.mjs` | Small local server |
+| `src/app.ts` | File access for the installable apps |
+| `src-tauri` | The small Rust part of those apps |
+
+## Apps for Mac, Windows and Linux
+
+The same code also becomes a normal app with [Tauri](https://tauri.app). Everything you see is shared with the web version. Only file access differs: `src/app.ts` gives the apps the same file handles that Chromium gives the web version.
+
+You need [Rust](https://rustup.rs) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system. On a Mac those are the Xcode command line tools.
+
+    npm install
+    npm run app          # opens the app, and follows your changes
+    npm run app:build    # makes an installer in src-tauri/target/release/bundle
+
+The app can only reach files and folders you choose in a system window or open with Papyrash. It keeps its own settings and open tabs, separate from the web version.
+
+iPhone and Android are next. The Rust part already compiles for them, but the screens do not fit a phone yet.
 
 ## Help out
 
