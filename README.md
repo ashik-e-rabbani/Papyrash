@@ -14,6 +14,8 @@ After that it opens like any other app and works without internet. Your writing 
 
 You need [Node.js](https://nodejs.org) 20.19 or newer.
 
+    npm install
+    npm run build
     npm start
 
 This opens http://localhost:4747. Opening `index.html` directly does not work, because browsers block apps like this outside a web address. The version at localhost keeps its own settings and open tabs, separate from the installed one above.
@@ -57,7 +59,7 @@ The copy button at the bottom copies the whole file. When some text is selected,
 
     npm install
     npm run dev      # live preview
-    npm run build    # rebuilds dist, which npm start serves
+    npm run build    # rebuilds dist, which npm start serves and git leaves out
 
 After a rebuild, run `npm start`, open the app once so it can fetch the update, then close it fully and open it again.
 
