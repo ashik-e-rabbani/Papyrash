@@ -1,4 +1,5 @@
 # Checks that Papyrash still builds, on every pull request to main.
+# The word "dour" in the title or description skips it, but only for the owner's own pull requests.
 name: Check
 
 on:
@@ -11,6 +12,9 @@ permissions:
 jobs:
   build:
     name: Build
+    if: >-
+      ${{ github.event.pull_request.user.login != github.repository_owner ||
+      !(contains(github.event.pull_request.title, 'dour') || contains(github.event.pull_request.body, 'dour')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -1,0 +1,86 @@
+# Builds all the apps when a release branch such as release/0.4.0 is pushed, or when started by hand.
+# They are at the bottom of the run's page, under Artifacts. Nothing is published.
+# The phone apps are test versions: an APK for Android, and for iPhone only a check that it builds.
+name: Apps
+
+on:
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+
+# The word "dour" in the newest commit message skips everything here.
+
+# A newer push replaces a build that is still running, unless the newer one is skipped.
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: ${{ !contains(github.event.head_commit.message, 'dour') }}
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: ${{ matrix.name }}
+    if: ${{ !contains(github.event.head_commit.message, 'dour') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Mac, os: macos-latest, args: '--target universal-apple-darwin --bundles dmg', targets: 'aarch64-apple-darwin x86_64-apple-darwin', files: 'src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg' }
+          - { name: Windows, os: windows-latest, args: '--bundles nsis', files: 'src-tauri/target/release/bundle/nsis/*.exe' }
+          - { name: Linux, os: ubuntu-latest, args: '--bundles deb', files: 'src-tauri/target/release/bundle/deb/*.deb' }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+      - if: matrix.targets
+        run: rustup target add ${{ matrix.targets }}
+      - run: npm ci
+      - run: cargo test
+        working-directory: src-tauri
+      - run: npm run app:build -- ${{ matrix.args }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Papyrash for ${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  android:
+    name: Android
+    if: ${{ !contains(github.event.head_commit.message, 'dour') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: rustup target add aarch64-linux-android
+      - run: npm ci
+      - run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" npm run android:build -- --ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Papyrash for Android (test)
+          path: src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
+          if-no-files-found: error
+
+  iphone:
+    name: iPhone simulator
+    if: ${{ !contains(github.event.head_commit.message, 'dour') }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: rustup target add aarch64-apple-ios-sim
+      - run: npm ci
+      - run: npm run tauri ios init -- --ci
+      - run: npm run tauri ios build -- --debug --target aarch64-sim --ci

@@ -27,6 +27,10 @@ export interface ViewSettings {
 /** 'page' is read only text set like a book page. 'code' is read only but keeps the monospace font. */
 export type Reading = false | 'page' | 'code';
 
+// On Android, the newer way of taking keyboard input keeps the text of the previous tab after a switch,
+// and then loses what is typed. The older way does not.
+(EditorView as unknown as { EDIT_CONTEXT: boolean }).EDIT_CONTEXT = false;
+
 const language = new Compartment();
 const wrap = new Compartment();
 const gutter = new Compartment();

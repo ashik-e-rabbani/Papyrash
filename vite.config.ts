@@ -43,5 +43,5 @@ export default defineConfig({
   // Relative paths, so the same build works on localhost and in a folder such as /Papyrash/ on GitHub Pages.
   base: './',
   plugins: [offline()],
-  build: { target: 'chrome122', chunkSizeWarningLimit: 1500 },
+  build: { target: ['chrome122', 'safari16.4'] /* The Mac and iPhone apps use Safari's engine. */, chunkSizeWarningLimit: 1500 },
 });

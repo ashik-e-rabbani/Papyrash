@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "fileAssociations": [
+      { "ext": ["ash"], "name": "Papyrash note", "mimeType": "application/x-papyrash", "role": "Editor", "rank": "Owner" }
+    ],
+    "windows": { "nsis": { "installerHooks": "windows/default-apps.nsh" } }
+  }
+}

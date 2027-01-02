@@ -1,5 +1,6 @@
-// Serves the built app on this computer only. No packages needed.
+// Serves the built app on this computer only.
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
@@ -12,6 +13,11 @@ const TYPES = {
   '.png': 'image/png', '.webmanifest': 'application/manifest+json',
 };
 const url = `http://localhost:${PORT}`;
+
+if (!existsSync(join(DIST, 'index.html'))) {
+  console.error('Papyrash is not built yet. Run this first:\n\n  npm install\n  npm run build\n');
+  process.exit(1);
+}
 
 function openBrowser() {
   if (process.env.NO_OPEN) return;

@@ -24,10 +24,8 @@ Look through the [issues](https://github.com/ashik-e-rabbani/Papyrash/issues) an
 
        npm run build
 
-5. Undo the changes the build made in `dist`, then commit and push to your fork:
+5. Commit and push to your fork:
 
-       git restore dist
-       git clean -fd dist
        git add .
        git commit -m "Add split view (#13)"
        git push -u origin feature/13-split-view
@@ -36,7 +34,6 @@ Look through the [issues](https://github.com/ashik-e-rabbani/Papyrash/issues) an
 
 ## Please keep in mind
 
-- **Leave `dist` out of your pull request.** The owner rebuilds it.
 - One pull request for each issue.
 - Name branches `feature/`, `fix/` or `docs/`, then the issue number and a short name, such as `fix/21-tab-order`.
 - Papyrash saves people's real writing. Never overwrite or delete a file without asking the person first.

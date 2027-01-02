@@ -1,5 +1,5 @@
-// Everything that touches the disk lives here. To ship a desktop version later,
-// this is the file to replace.
+// Reading and writing files, through the browser's file handles. The apps offer the same
+// handles, see app.ts, so there is nothing to do twice here.
 
 import { BadNote, isAsh, packNote, unpackNote } from './ash';
 import { PLAIN, type Rich } from './rich';
