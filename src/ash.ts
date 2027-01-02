@@ -55,6 +55,9 @@ export function toHtml({ text, rich }: Note): string {
   }).join('\n');
 }
 
+/** For the clipboard. Keeps every space, in other apps too. */
+export const toClipboard = (note: Note) => `<div style="white-space: pre-wrap">${toHtml(note).replaceAll('\n', '')}</div>`;
+
 const BLOCKS = new Set('ADDRESS ARTICLE ASIDE BLOCKQUOTE DD DIV DL DT FIGURE FOOTER FORM H1 H2 H3 H4 H5 H6 HEADER LI MAIN OL P PRE SECTION TABLE TR UL'.split(' '));
 const SKIP = new Set('HEAD SCRIPT STYLE TITLE TEMPLATE NOSCRIPT SVG'.split(' '));
 const TAGS: Record<string, Style> = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', INS: 'u', S: 's', STRIKE: 's', DEL: 's' };
@@ -123,7 +126,8 @@ export function fromHtml(html: string, exact: boolean): Note {
     const from = text.length;
     if (tag === 'LI') add('- ', new Set());
     const within = node instanceof HTMLElement ? styled(node, on) : on;
-    node.childNodes.forEach((child) => walk(child, within, pre || tag === 'PRE'));
+    const spaces = pre || tag === 'PRE' || (node instanceof HTMLElement && node.style.whiteSpace.startsWith('pre'));
+    node.childNodes.forEach((child) => walk(child, within, spaces));
     const level = Number(/^H([1-6])$/.exec(tag)?.[1]);
     if (level && text.length > from && lineStart() <= from) heads.set(from, Math.min(level, 3) as Level);
     if (block) breakLine();

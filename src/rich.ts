@@ -2,9 +2,10 @@
 // kept beside it as positions, so search, undo and word count see only the words.
 import { invertedEffects } from '@codemirror/commands';
 import {
-  type ChangeDesc, type ChangeSet, EditorState, type Extension, MapMode, StateEffect, StateField, type Text,
+  type ChangeDesc, type ChangeSet, EditorState, type Extension, MapMode, Prec, StateEffect, StateField, type Text,
 } from '@codemirror/state';
-import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
+import { type Command, Decoration, type DecorationSet, EditorView, keymap, WidgetType } from '@codemirror/view';
+import { fromHtml, type Note, toClipboard } from './ash';
 import { pictureUrl } from './pictures';
 
 export const STYLES = ['b', 'i', 'u', 's'] as const;
@@ -187,7 +188,157 @@ function decorate(rich: Rich, doc: Text): DecorationSet {
   ], true);
 }
 
+// ---------- Commands ----------
+
+const covers = (list: readonly Span[], from: number, to: number) => list.some(([f, t]) => f <= from && t >= to);
+
+/** Styles at the cursor, or the ones that cover the whole selection. */
+export function stylesAt(state: EditorState): readonly Style[] {
+  const rich = state.field(richField);
+  const ranges = state.selection.ranges.filter((r) => !r.empty);
+  if (ranges.length) {
+    const { spans } = clean(rich, state.doc);
+    return STYLES.filter((s) => ranges.every(({ from, to }) => {
+      for (let at = from; at < to;) {
+        const line = state.doc.lineAt(at);
+        const end = Math.min(line.to, to);
+        if (end > at && !covers(spans[s], at, end)) return false;
+        at = line.to + 1;
+      }
+      return state.sliceDoc(from, to).trim() !== '';
+    }));
+  }
+  const next = state.field(nextStyles);
+  if (next) return next;
+  const at = state.selection.main.head;
+  return STYLES.filter((s) => rich.spans[s].some(([f, t]) => f < at && t >= at));
+}
+
+export const levelAt = (state: EditorState): Level | 0 => {
+  const from = state.doc.lineAt(state.selection.main.head).from;
+  return state.field(richField).heads.find(([at]) => at === from)?.[1] ?? 0;
+};
+
+export const toggleStyle = (style: Style): Command => (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  const on = stylesAt(state);
+  const ranges = state.selection.ranges.filter((r) => !r.empty);
+  if (!ranges.length) {
+    view.dispatch({ effects: setNext.of(on.includes(style) ? on.filter((s) => s !== style) : [...on, style]) });
+    return true;
+  }
+  const rich = state.field(richField);
+  let list = rich.spans[style];
+  for (const r of ranges) list = on.includes(style) ? cut(list, r.from, r.to) : tidy([...list, [r.from, r.to]]);
+  view.dispatch({ effects: setRich.of({ ...rich, spans: { ...rich.spans, [style]: list } }), userEvent: 'format' });
+  return true;
+};
+
+/** Makes the chosen lines headings, or ordinary lines if they already are. */
+export const toggleHeading = (level: Level | 0): Command => (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  const starts = new Set<number>();
+  for (const r of state.selection.ranges) {
+    for (let line = state.doc.lineAt(r.from); ; line = state.doc.line(line.number + 1)) {
+      starts.add(line.from);
+      if (line.to >= r.to) break;
+    }
+  }
+  const rich = state.field(richField);
+  const heads = new Map(rich.heads);
+  const off = !level || [...starts].every((at) => heads.get(at) === level);
+  for (const at of starts) if (off) heads.delete(at); else heads.set(at, level as Level);
+  view.dispatch({ effects: setRich.of({ ...rich, heads: [...heads].sort((a, b) => a[0] - b[0]) }), userEvent: 'format' });
+  return true;
+};
+
+/** Backspace at the start of a heading first makes it an ordinary line. */
+const leaveHeading: Command = (view) => {
+  const { main } = view.state.selection;
+  return main.empty && main.head === view.state.doc.lineAt(main.head).from && levelAt(view.state) ? toggleHeading(0)(view) : false;
+};
+
+const shortcuts = Prec.highest(keymap.of([
+  { key: 'Mod-b', run: toggleStyle('b'), preventDefault: true },
+  { key: 'Mod-i', run: toggleStyle('i'), preventDefault: true },
+  { key: 'Mod-u', run: toggleStyle('u'), preventDefault: true },
+  { key: 'Mod-Shift-x', run: toggleStyle('s'), preventDefault: true },
+  ...([1, 2, 3, 0] as const).map((n) => ({ key: `Mod-Alt-${n}`, run: toggleHeading(n), preventDefault: true })),
+  { key: 'Backspace', run: leaveHeading },
+]));
+
+// ---------- Copy and paste ----------
+
+/** The chosen part of a note, with its formatting. */
+export function sliceNote(state: EditorState, from: number, to: number): Note {
+  const rich = clean(state.field(richField), state.doc);
+  const inside = (at: number) => at >= from && at < to;
+  return {
+    text: state.sliceDoc(from, to),
+    rich: {
+      spans: eachStyle((s) => rich.spans[s].map(([f, t]): Span => [Math.max(f, from) - from, Math.min(t, to) - from]).filter(([f, t]) => t > f)),
+      heads: rich.heads.filter(([at]) => inside(at)).map(([at, level]) => [at - from, level]),
+      pictures: rich.pictures.filter((p) => inside(p.at)).map((p) => ({ ...p, at: p.at - from })),
+    },
+  };
+}
+
+/** Puts formatted text in place of the selection. */
+export function insertNote(view: EditorView, { text, rich }: Note, at = view.state.selection.main, userEvent = 'input.paste') {
+  const { state } = view;
+  const from = at.from;
+  const end = from + text.length;
+  const changes = state.changes({ from, to: at.to, insert: state.toText(text) });
+  const doc = changes.apply(state.doc);
+  const base = follow(state.field(richField), changes, doc);
+  const lineStart = doc.lineAt(from).from === from;
+  const heads = new Map(base.heads.filter(([h]) => h < from || h >= end || (h === from && !rich.heads.length)));
+  for (const [h, level] of rich.heads) if (h || lineStart) heads.set(from + h, level);
+  view.dispatch({
+    changes,
+    effects: setRich.of({
+      spans: eachStyle((s) => tidy([...cut(base.spans[s], from, end), ...rich.spans[s].map(([f, t]): Span => [f + from, t + from])])),
+      heads: [...heads].sort((a, b) => a[0] - b[0]),
+      pictures: [...base.pictures, ...rich.pictures.map((p) => ({ ...p, at: p.at + from }))].sort((a, b) => a.at - b.at),
+    }),
+    selection: { anchor: end },
+    scrollIntoView: true,
+    userEvent,
+  });
+}
+
+const clipboard = EditorView.domEventHandlers({
+  copy: (event, view) => copyRich(event, view),
+  cut: (event, view) => {
+    if (view.state.readOnly || !copyRich(event, view)) return false;
+    view.dispatch(view.state.replaceSelection(''), { userEvent: 'delete.cut', scrollIntoView: true });
+    return true;
+  },
+  paste(event, view) {
+    const html = event.clipboardData?.getData('text/html');
+    if (!html || view.state.readOnly || view.state.selection.ranges.length > 1) return false;
+    const note = fromHtml(html, false);
+    if (!note.text.trim()) return false; // Such as a copied image, which comes as a file too.
+    event.preventDefault();
+    insertNote(view, note);
+    return true;
+  },
+});
+
+function copyRich(event: ClipboardEvent, { state }: EditorView): boolean {
+  const { main, ranges } = state.selection;
+  if (!event.clipboardData || main.empty || ranges.length > 1) return false;
+  const note = sliceNote(state, main.from, main.to);
+  event.preventDefault();
+  event.clipboardData.setData('text/plain', withoutPictures(note.text));
+  event.clipboardData.setData('text/html', toClipboard(note));
+  return true;
+}
+
 export const richText = (rich: Rich): Extension => [
+  shortcuts, clipboard,
   richField.init(() => rich), nextStyles, undoFormatting, keepWhole,
   EditorView.editorAttributes.of({ class: 'note' }),
   EditorView.clipboardOutputFilter.of(withoutPictures),

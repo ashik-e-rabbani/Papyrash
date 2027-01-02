@@ -1,14 +1,16 @@
 import type { EditorState } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { author, version, versionName } from '../package.json';
-import { isAsh } from './ash';
+import { isAsh, toClipboard } from './ash';
 import { dbAll, dbDel, dbGet, dbSet } from './db';
 import { createState, describe, languageEffect, type Reading, viewEffects, type ViewSettings } from './editor';
 import {
   askRead, askWrite, canRead, canWrite, type Content, copyFile, createUnique, type Eol, exists, isError, listDir, type Loaded, readFile, UnsupportedFile, writeFile,
 } from './files';
 import { pictureData, restorePictures } from './pictures';
-import { clean, isPlain, PLAIN, type Rich, richOf, sameLook, withoutPictures } from './rich';
+import {
+  clean, isPlain, type Level, levelAt, PLAIN, type Rich, richOf, sameLook, sliceNote, type Style, stylesAt, toggleHeading, toggleStyle, withoutPictures,
+} from './rich';
 import { $, ask, askName, dialogOpen, el, field, FILE_TYPES, openMenu, sheet, toast } from './ui';
 
 const AUTOSAVE_MS = 700;
@@ -405,6 +407,7 @@ function onUpdate(u: ViewUpdate) {
     scheduleWords();
   }
   if (u.selectionSet || changed) renderPosition();
+  renderFormat();
 }
 
 function scheduleSave(tab: Tab) {
@@ -752,6 +755,7 @@ function renderAll() {
   renderBanner();
   renderSave();
   renderPosition();
+  renderFormat();
   renderWords();
   $('s-edit').hidden = !active.reading;
   $('s-lang').textContent = isAsh(active.name) ? 'Papyrash note' : describe(active.name)?.name ?? 'Plain text';
@@ -810,6 +814,34 @@ function savedAt(mtime: number): string {
   return `Saved at ${day} ${when.toLocaleTimeString('en-US')}`;
 }
 
+const formatKeys: Record<string, [name: string, key: string]> = {
+  b: ['Bold', 'B'], i: ['Italic', 'I'], u: ['Underline', 'U'], s: ['Strikethrough', `${mac ? '⇧' : 'Shift+'}X`],
+  1: ['Large heading', `${mac ? '⌥' : 'Alt+'}1`], 2: ['Medium heading', `${mac ? '⌥' : 'Alt+'}2`], 3: ['Small heading', `${mac ? '⌥' : 'Alt+'}3`],
+};
+const formatButtons = [...document.querySelectorAll<HTMLButtonElement>('#format [data-style], #format [data-level]')];
+for (const b of formatButtons) {
+  const { style, level } = b.dataset;
+  const [name, key] = formatKeys[(style ?? level)!];
+  b.title = `${name} (${mac ? '⌘' : 'Ctrl+'}${key})`;
+  b.setAttribute('aria-label', name);
+  b.addEventListener('mousedown', (e) => e.preventDefault()); // Keeps the cursor in the text.
+  b.addEventListener('click', () => {
+    (style ? toggleStyle(style as Style) : toggleHeading(Number(level) as Level))(view);
+    view.focus();
+  });
+}
+
+function renderFormat() {
+  const note = !!richOf(view.state);
+  $('format').hidden = !note || active.reading;
+  if (!note) return;
+  const styles = stylesAt(view.state);
+  const level = levelAt(view.state);
+  for (const b of formatButtons) {
+    b.setAttribute('aria-pressed', String(b.dataset.style ? styles.includes(b.dataset.style as Style) : Number(b.dataset.level) === level));
+  }
+}
+
 function renderPosition() {
   const { doc, selection } = view.state;
   const line = doc.lineAt(selection.main.head);
@@ -827,7 +859,12 @@ async function copyText() {
   view.focus();
   if (!text) return toast('There is nothing to copy yet.');
   try {
-    await navigator.clipboard.writeText(text);
+    const { main, ranges } = state.selection;
+    if (richOf(state) && ranges.length === 1) {
+      const html = toClipboard(sliceNote(state, main.empty ? 0 : main.from, main.empty ? state.doc.length : main.to));
+      const as = (type: string, data: string) => ({ [type]: new Blob([data], { type }) });
+      await navigator.clipboard.write([new ClipboardItem({ ...as('text/plain', text), ...as('text/html', html) })]);
+    } else await navigator.clipboard.writeText(text);
     toast(chosen.length ? 'The selected text is copied.' : `All the text in ${active.name} is copied.`);
   } catch {
     toast('The browser did not allow copying. Try again.');
@@ -1070,6 +1107,7 @@ function applyLook() {
   $('s-full').title = full ? 'Leave full screen' : 'Full screen';
   $('s-full').setAttribute('aria-label', $('s-full').title);
   $('s-edit').hidden = !active.reading;
+  renderFormat();
   view.dispatch({ effects: viewEffects(look(), readingLook()) });
   applyTheme();
   setSize(currentSize());
@@ -1140,6 +1178,8 @@ async function openSettings() {
     ['Find and replace', `${mod}F`], ['Go to line', 'Ctrl+G'], ['Select next match', `${mod}D`],
     ['Text size', `${mod}+ , ${mod}- , ${mod}0`], ['Show files', `${mod}\\`],
     ['Hacker mode', `${mod}${mac ? '⇧' : 'Shift+'}Enter`], ['Full screen', `${mod}${mac ? '⇧' : 'Shift+'}F, Esc to leave`],
+    ['In .ash notes: bold, italic, underline', `${mod}B, ${mod}I, ${mod}U`], ['In .ash notes: strikethrough', `${mod}${mac ? '⇧' : 'Shift+'}X`],
+    ['In .ash notes: headings', `${mod}${mac ? '⌥' : 'Alt+'}1 to 3`],
     ['Day or night', `${mod}${mac ? '⇧' : 'Shift+'}L`], ['Settings', `${mod},`],
   ]) keys.append(el('dt', { textContent: what }), el('dd', { textContent: how }));
 

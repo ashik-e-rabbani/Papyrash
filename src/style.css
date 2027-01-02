@@ -143,7 +143,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 :root[data-hacker] #status { border-top: 1px solid var(--line); }
 :root[data-hacker] .cm-editor .cm-cursor { border-left: 1ch solid var(--accent); margin-left: 0; opacity: .6; }
 :root[data-hacker][data-full] #app { grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr); }
-:root[data-hacker][data-full] :is(#tabbar, #files, #s-lang) { display: none; }
+:root[data-hacker][data-full] :is(#tabbar, #files, #s-lang, #format) { display: none; }
 :root[data-hacker][data-full] #status { position: fixed; inset: auto 0 0; height: 40px; padding: 0 24px; border: 0; opacity: 0; transition: opacity .15s; z-index: 5; }
 :root[data-hacker][data-full] #status:is(:hover, :focus-within) { opacity: 1; }
 :root[data-hacker][data-full] .cm-editor .cm-scroller { line-height: 1.7; scrollbar-width: none; }
@@ -152,6 +152,11 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 @media (prefers-reduced-motion: reduce) { #status { transition: none !important; } }
 
 /* Notes */
+#format { display: flex; align-items: center; justify-content: center; gap: 2px; padding: 4px 12px; border-bottom: 1px solid var(--line); }
+#format button { min-width: 32px; height: 28px; border: 0; border-radius: 6px; background: none; padding: 0 8px; color: var(--dim); font-size: 14px; }
+#format button:hover { background: var(--active); color: var(--ink); }
+#format button[aria-pressed="true"] { background: var(--select); color: var(--ink); }
+#format .gap { width: 1px; height: 16px; margin: 0 8px; background: var(--line); }
 .cm-editor.note .cm-scroller { font-family: Charter, "Iowan Old Style", Georgia, serif; line-height: 1.65; font-size: 1.15em; }
 .cm-editor.note .cm-content { max-width: calc(68ch + 48px); margin: 0 auto; padding: 28px 0 0; }
 .cm-editor.note .cm-line { padding: 0 24px; }
