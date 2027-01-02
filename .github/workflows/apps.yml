@@ -1,4 +1,5 @@
 # Builds the apps when the app part changes in a pull request, or when started by hand.
+# The phone apps are test versions: an APK for Android, and a simulator build for iPhone.
 # The results are at the bottom of the run's page. They are not signed with a paid certificate yet.
 name: Apps
 
@@ -40,3 +41,37 @@ jobs:
           name: Papyrash for ${{ matrix.name }}
           path: ${{ matrix.files }}
           if-no-files-found: error
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: rustup target add aarch64-linux-android
+      - run: npm ci
+      - run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" npm run android:build -- --ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Papyrash for Android (test)
+          path: src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
+          if-no-files-found: error
+
+  iphone:
+    name: iPhone simulator
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: rustup target add aarch64-apple-ios-sim
+      - run: npm ci
+      - run: npm run tauri ios init -- --ci
+      - run: npm run tauri ios build -- --debug --target aarch64-sim --ci

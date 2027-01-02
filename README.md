@@ -86,7 +86,27 @@ You need [Rust](https://rustup.rs) and the [Tauri prerequisites](https://v2.taur
 
 The app can only reach files and folders you choose in a system window or open with Papyrash. It keeps its own settings and open tabs, separate from the web version.
 
-iPhone and Android are next. The Rust part already compiles for them, but the screens do not fit a phone yet.
+## Apps for Android and iPhone
+
+These come from the same code too, and are still early. Notes live in the app's own folder, so **removing the app also removes its notes**. Opening files from other places is not possible yet.
+
+**Android.** Install [Android Studio](https://developer.android.com/studio), open **More Actions > SDK Manager > SDK Tools** and add **NDK (Side by side)** and **Android SDK Command-line Tools**. Then on a Mac:
+
+    export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+    export ANDROID_HOME="$HOME/Library/Android/sdk"
+    export NDK_HOME="$ANDROID_HOME/ndk/$(ls -1 "$ANDROID_HOME/ndk" | tail -1)"
+    rustup target add aarch64-linux-android
+    npm run android:build
+
+This makes `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`, a test version to copy to a phone and open there. With a phone connected by cable and USB debugging on, `npm run android` opens the app on it and follows your changes.
+
+**iPhone.** This needs a Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835).
+
+    rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+    npm run tauri ios init    # once, makes src-tauri/gen/apple
+    npm run ios               # opens the app in a simulator
+
+For a real iPhone, open `src-tauri/gen/apple` in Xcode once and choose your Apple account under **Signing & Capabilities**.
 
 ## Help out
 
